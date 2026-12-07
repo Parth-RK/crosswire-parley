@@ -1,0 +1,167 @@
+"""POST /twiml, POST /voice, and POST /twilio/call-status."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request, Response
+
+from app.application.ports.chapters import ChapterCatalog, ChapterNotFoundError
+from app.application.services.call_session import SessionRegistry
+from app.application.services.finops_guard import FinOpsGuard
+from app.bootstrap.config import Settings
+from app.domain.models.chapter import ChapterProfile
+from app.domain.models.state import ClientType, Difficulty
+from app.infrastructure.persistence.sqlite.repositories import (
+    SQLiteMemoryRepo,
+    SQLiteSessionRepo,
+)
+from app.infrastructure.twilio.twiml_builder import (
+    build_blocked_twiml,
+    build_conversation_relay_twiml,
+)
+from app.interfaces.http.dependencies import (
+    get_chapters,
+    get_finops_guard,
+    get_memory_repo,
+    get_registry,
+    get_session_repo,
+    get_settings,
+    require_twilio_signature,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["twiml"])
+
+
+def _first(form: Any, *keys: str) -> str:
+    for key in keys:
+        value = form.get(key)
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
+def _parse_difficulty(raw: str, default: Difficulty) -> Difficulty:
+    try:
+        return Difficulty(raw.strip().upper())
+    except (AttributeError, ValueError):
+        return default
+
+
+def _parse_client_type(raw: str, from_number: str) -> ClientType:
+    if raw in {client.value for client in ClientType}:
+        return ClientType(raw)
+    if from_number.lower().startswith("client:"):
+        return ClientType.BROWSER_SDK
+    return ClientType.US_PSTN
+
+
+def _resolve_chapter(chapters: ChapterCatalog, chapter_id: str) -> ChapterProfile:
+    if chapter_id:
+        try:
+            return chapters.get(chapter_id)
+        except ChapterNotFoundError:
+            pass
+    return chapters.default_chapter()
+
+
+def _blocked(reason: str, chapter: ChapterProfile | None = None) -> Response:
+    logger.info("Blocking inbound call: %s", reason)
+    return Response(
+        content=build_blocked_twiml(chapter),
+        media_type="application/xml",
+    )
+
+
+@router.post("/twiml", dependencies=[Depends(require_twilio_signature)])
+async def twiml(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    chapters: ChapterCatalog = Depends(get_chapters),
+    guard: FinOpsGuard = Depends(get_finops_guard),
+    memory_repo: SQLiteMemoryRepo = Depends(get_memory_repo),
+) -> Response:
+    """Return ConversationRelay TwiML or an in-character blocked hangup."""
+    form = await request.form()
+    chapter_id = _first(form, "chapter_id") or request.query_params.get("chapter_id", "")
+    chapter = _resolve_chapter(chapters, chapter_id)
+
+    from_number = _first(form, "From", "from")
+    caller_id = _first(form, "caller_id") or from_number or "unknown"
+    call_sid = _first(form, "CallSid", "callSid")
+
+    admission = await guard.can_accept_call(caller_id, call_sid=call_sid)
+    if not admission.allowed:
+        return _blocked(admission.reason, chapter)
+
+    client_type = _parse_client_type(_first(form, "client_type"), from_number)
+    difficulty = _parse_difficulty(
+        _first(form, "difficulty") or request.query_params.get("difficulty", ""),
+        chapter.default_difficulty,
+    )
+
+    memory = await memory_repo.get_caller_memory(caller_id, chapter.chapter_id)
+    last_lie = memory.exposed_weaknesses[-1] if memory.exposed_weaknesses else None
+    hook = chapter.returning_hook(memory.last_outcome, last_lie)
+    diff_cfg = chapter.difficulty_config(difficulty)
+    greeting = hook or diff_cfg.opening_line
+    voice = diff_cfg.voice_id or settings.voice_ids[difficulty.value]
+
+    xml = build_conversation_relay_twiml(
+        chapter=chapter,
+        base_url=settings.base_url,
+        relay_ws_url=settings.relay_ws_url,
+        voice=voice,
+        greeting=greeting,
+        difficulty=difficulty,
+        caller_id=caller_id,
+        client_type=client_type,
+    )
+    return Response(content=xml, media_type="application/xml")
+
+
+@router.post("/voice", dependencies=[Depends(require_twilio_signature)])
+async def voice(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    chapters: ChapterCatalog = Depends(get_chapters),
+    guard: FinOpsGuard = Depends(get_finops_guard),
+    memory_repo: SQLiteMemoryRepo = Depends(get_memory_repo),
+) -> Response:
+    """Compatibility alias for Twilio Voice URL configurations using /voice."""
+    return await twiml(
+        request,
+        settings=settings,
+        chapters=chapters,
+        guard=guard,
+        memory_repo=memory_repo,
+    )
+
+
+@router.post(
+    "/twilio/call-status",
+    status_code=204,
+    dependencies=[Depends(require_twilio_signature)],
+)
+async def call_status(
+    request: Request,
+    session_repo: SQLiteSessionRepo = Depends(get_session_repo),
+    registry: SessionRegistry = Depends(get_registry),
+) -> Response:
+    """Persist Twilio's call duration and release the in-memory session."""
+    form = await request.form()
+    call_sid = _first(form, "CallSid", "callSid")
+    if not call_sid:
+        return Response(status_code=204)
+
+    try:
+        duration = int(float(_first(form, "CallDuration", "callDuration") or "0"))
+    except ValueError:
+        duration = 0
+
+    await session_repo.record_call_duration(call_sid, max(0, duration))
+    await registry.remove(call_sid)
+    return Response(status_code=204)

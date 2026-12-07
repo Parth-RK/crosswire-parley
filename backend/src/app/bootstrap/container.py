@@ -1,0 +1,142 @@
+"""Single Composition Root wiring adapters, repositories, and use cases."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from app.application.ports.chapters import ChapterCatalog
+from app.application.ports.llm import LLMGateway
+from app.application.services.barge_in import BargeInHandler
+from app.application.services.call_session import SessionRegistry
+from app.application.services.finops_guard import FinOpsGuard
+from app.application.services.turn_orchestrator import TurnOrchestrator
+from app.application.services.verify_artifact import VerifyArtifactService
+from app.bootstrap.config import Settings
+from app.infrastructure.chapters.json_catalog import JsonChapterCatalog
+from app.infrastructure.llm.litellm_gateway import LiteLLMGateway
+from app.infrastructure.persistence.sqlite.database import Database
+from app.infrastructure.persistence.sqlite.repositories import (
+    SQLiteFinOpsRepo,
+    SQLiteFlagRepo,
+    SQLiteMemoryRepo,
+    SQLiteSessionRepo,
+)
+from app.infrastructure.telemetry.latency import LatencyTelemetry
+from app.infrastructure.telemetry.rate_limiter import SlidingWindowRateLimiter
+from app.infrastructure.twilio.token_issuer import TwilioTokenIssuer
+from app.interfaces.ws.ui_bus import UIHub
+
+
+@dataclass(slots=True)
+class AppContainer:
+    """Owns all concrete adapters and application services for one runtime."""
+
+    settings: Settings
+    db: Database
+    chapters: ChapterCatalog
+    llm: LLMGateway
+    finops_repo: SQLiteFinOpsRepo
+    memory_repo: SQLiteMemoryRepo
+    session_repo: SQLiteSessionRepo
+    flag_repo: SQLiteFlagRepo
+    registry: SessionRegistry
+    ui_hub: UIHub
+    token_limiter: SlidingWindowRateLimiter
+    token_issuer: TwilioTokenIssuer
+    latency: LatencyTelemetry
+    finops_guard: FinOpsGuard
+    verify_artifact: VerifyArtifactService
+    orchestrator: TurnOrchestrator
+
+    @classmethod
+    async def create(
+        cls,
+        settings: Settings,
+        *,
+        llm: LLMGateway | None = None,
+        chapters: ChapterCatalog | None = None,
+        ui_hub: UIHub | None = None,
+    ) -> AppContainer:
+        db = Database(settings.sqlite_path)
+        await db.connect()
+
+        try:
+            catalog = chapters or JsonChapterCatalog(
+                settings.chapters_dir,
+                default_chapter_id=settings.default_chapter_id,
+            )
+            finops_repo = SQLiteFinOpsRepo(db)
+            memory_repo = SQLiteMemoryRepo(db)
+            session_repo = SQLiteSessionRepo(
+                db, finops_repo=finops_repo, memory_repo=memory_repo
+            )
+            flag_repo = SQLiteFlagRepo(db)
+
+            gateway = llm or LiteLLMGateway(
+                fast_model=settings.fast_model,
+                eval_model=settings.eval_model,
+            )
+            registry = SessionRegistry(settings.max_concurrent_calls)
+            hub = ui_hub or UIHub()
+            limiter = SlidingWindowRateLimiter(
+                settings.token_rate_limit_per_hour, window_sec=3600.0
+            )
+            token_issuer = TwilioTokenIssuer(
+                account_sid=settings.twilio_account_sid,
+                api_key_sid=settings.twilio_api_key_sid,
+                api_key_secret=settings.twilio_api_key_secret,
+                twiml_app_sid=settings.twilio_twiml_app_sid,
+            )
+            latency = LatencyTelemetry(
+                enabled=settings.telemetry_log_latency,
+                target_ttfb_ms=settings.latency_target_ttfb_ms,
+                warn_ttfb_ms=settings.latency_warn_ttfb_ms,
+            )
+            finops_guard = FinOpsGuard(
+                finops_repo=finops_repo,
+                flag_repo=flag_repo,
+                registry=registry,
+                max_daily_seconds_per_caller=settings.max_daily_seconds_per_caller,
+                max_concurrent_calls=settings.max_concurrent_calls,
+            )
+            verify_service = VerifyArtifactService(
+                session_repo=session_repo,
+                chapters=catalog,
+            )
+            orchestrator = TurnOrchestrator(
+                llm=gateway,
+                chapters=catalog,
+                session_repo=session_repo,
+                memory_repo=memory_repo,
+                registry=registry,
+                ui_bus=hub,
+                barge_in=BargeInHandler(),
+                idle_warn_sec=settings.idle_silence_warn_sec,
+                idle_hangup_sec=settings.idle_silence_hangup_sec,
+                pstn_max_duration_sec=settings.pstn_max_duration_sec,
+                on_turn_metrics=latency.record,
+            )
+            return cls(
+                settings=settings,
+                db=db,
+                chapters=catalog,
+                llm=gateway,
+                finops_repo=finops_repo,
+                memory_repo=memory_repo,
+                session_repo=session_repo,
+                flag_repo=flag_repo,
+                registry=registry,
+                ui_hub=hub,
+                token_limiter=limiter,
+                token_issuer=token_issuer,
+                latency=latency,
+                finops_guard=finops_guard,
+                verify_artifact=verify_service,
+                orchestrator=orchestrator,
+            )
+        except Exception:
+            await db.close()
+            raise
+
+    async def close(self) -> None:
+        await self.db.close()

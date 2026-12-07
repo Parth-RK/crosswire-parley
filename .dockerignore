@@ -1,0 +1,38 @@
+# Keep the build context small and secret-free.
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+docs
+
+# Python
+**/.venv
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.coverage
+**/htmlcov
+*.db
+*.db-wal
+*.db-shm
+backend/data/*
+!backend/data/.gitkeep
+
+# Node / Vite
+**/node_modules
+frontend/dist
+
+# Built SPA static files are produced inside the image.
+backend/static/*
+!backend/static/.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea
+.vscode
