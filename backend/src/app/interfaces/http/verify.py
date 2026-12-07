@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -25,7 +25,7 @@ class VerifyIntelRequest(BaseModel):
 @router.post("/api/verify-intel")
 async def verify_intel_endpoint(
     payload: VerifyIntelRequest,
-    service: VerifyArtifactService = Depends(get_verify_service),
+    service: Annotated[VerifyArtifactService, Depends(get_verify_service)],
 ) -> dict[str, Any]:
     """Compare a caller's typed artifact sentence with the session secret."""
     try:

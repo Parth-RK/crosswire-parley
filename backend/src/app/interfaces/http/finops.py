@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
 
@@ -39,8 +39,8 @@ def _parse_usd(value: Any) -> float | None:
 )
 async def usage_trigger(
     request: Request,
-    settings: Settings = Depends(get_settings),
-    flag_repo: SQLiteFlagRepo = Depends(get_flag_repo),
+    settings: Annotated[Settings, Depends(get_settings)],
+    flag_repo: Annotated[SQLiteFlagRepo, Depends(get_flag_repo)],
 ) -> Response:
     """Trip the persistent kill switch when Twilio reports high spend."""
     form = await request.form()

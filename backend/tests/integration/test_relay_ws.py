@@ -7,10 +7,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from tests.conftest import FakeLLMGateway
 
 from app.bootstrap.config import Settings
 from app.main import create_app
-from tests.conftest import FakeLLMGateway
 
 
 def _make_settings(tmp_path, **overrides: Any) -> Settings:

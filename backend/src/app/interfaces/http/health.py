@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
@@ -20,9 +20,9 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 async def health(
-    flag_repo: SQLiteFlagRepo = Depends(get_flag_repo),
-    registry: SessionRegistry = Depends(get_registry),
-    chapters: ChapterCatalog = Depends(get_chapters),
+    flag_repo: Annotated[SQLiteFlagRepo, Depends(get_flag_repo)],
+    registry: Annotated[SessionRegistry, Depends(get_registry)],
+    chapters: Annotated[ChapterCatalog, Depends(get_chapters)],
 ) -> dict[str, Any]:
     return {
         "status": "ok",

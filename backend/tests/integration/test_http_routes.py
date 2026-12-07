@@ -8,11 +8,11 @@ from typing import Any
 
 import httpx
 import pytest
+from tests.conftest import FakeLLMGateway
 from twilio.request_validator import RequestValidator
 
 from app.bootstrap.config import Settings
 from app.main import create_app
-from tests.conftest import FakeLLMGateway
 
 
 def make_settings(tmp_path, **overrides: Any) -> Settings:

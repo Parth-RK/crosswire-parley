@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from tests.conftest import InMemoryFinOpsRepo, InMemoryFlagRepo
+
 from app.application.services.call_session import CallSession, SessionRegistry
 from app.application.services.finops_guard import FinOpsGuard
 from app.domain.models.chapter import ChapterProfile
 from app.domain.models.state import ClientType, Difficulty
 from app.domain.services.psych_engine import new_state
-from tests.conftest import InMemoryFinOpsRepo, InMemoryFlagRepo
 
 
 def _make_guard(

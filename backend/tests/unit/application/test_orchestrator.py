@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 import pytest
+from tests.conftest import (
+    FakeLLMGateway,
+    InMemoryChapterCatalog,
+    InMemoryMemoryRepo,
+    InMemoryRelaySink,
+    InMemorySessionRepo,
+    InMemoryUIEventBus,
+)
 
 from app.application.prompts.eval_prompt import build_slow_messages
 from app.application.prompts.fast_prompt import (
@@ -16,14 +24,6 @@ from app.domain.models.chapter import ChapterProfile
 from app.domain.models.evaluation import CallerIntent, CallerTone, EvaluatorOutput
 from app.domain.models.state import CallStatus, ClientType, Difficulty, TacticID
 from app.domain.services.psych_engine import new_state
-from tests.conftest import (
-    FakeLLMGateway,
-    InMemoryChapterCatalog,
-    InMemoryMemoryRepo,
-    InMemoryRelaySink,
-    InMemorySessionRepo,
-    InMemoryUIEventBus,
-)
 
 
 async def test_stale_evaluator_merges_only_memory_flags(
@@ -217,6 +217,7 @@ async def test_barge_in_keeps_eval_running_and_resets_interrupt_flag(
     broker_profile: ChapterProfile,
 ) -> None:
     import asyncio
+
     from tests.conftest import SlowStreamLLMGateway
 
     class ScoringSlowLLM(SlowStreamLLMGateway):

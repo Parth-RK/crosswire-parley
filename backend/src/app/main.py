@@ -15,6 +15,7 @@ from app.bootstrap.container import AppContainer
 from app.interfaces.http import chapters, finops, health, token, twiml, verify
 from app.interfaces.ws import relay_ws, ui_ws
 
+
 def _resolve_static_dir() -> Path | None:
     candidates = (
         Path("static"),

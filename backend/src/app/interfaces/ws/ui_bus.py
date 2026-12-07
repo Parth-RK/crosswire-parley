@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from fastapi import WebSocketDisconnect
+
 
 class UIHub:
     """Fan-out bus implementing UIEventBus for ``/ws/ui/{caller_id}``."""
@@ -27,7 +29,7 @@ class UIHub:
         for websocket in connections:
             try:
                 await websocket.send_json(payload)
-            except Exception:  # dead sockets must not break the call
+            except (WebSocketDisconnect, RuntimeError, OSError):  # dead sockets must not break the call
                 await self.disconnect(caller_id, websocket)
 
     def connection_count(self, caller_id: str) -> int:

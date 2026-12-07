@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
 
@@ -79,10 +79,10 @@ def _blocked(reason: str, chapter: ChapterProfile | None = None) -> Response:
 @router.post("/twiml", dependencies=[Depends(require_twilio_signature)])
 async def twiml(
     request: Request,
-    settings: Settings = Depends(get_settings),
-    chapters: ChapterCatalog = Depends(get_chapters),
-    guard: FinOpsGuard = Depends(get_finops_guard),
-    memory_repo: SQLiteMemoryRepo = Depends(get_memory_repo),
+    settings: Annotated[Settings, Depends(get_settings)],
+    chapters: Annotated[ChapterCatalog, Depends(get_chapters)],
+    guard: Annotated[FinOpsGuard, Depends(get_finops_guard)],
+    memory_repo: Annotated[SQLiteMemoryRepo, Depends(get_memory_repo)],
 ) -> Response:
     """Return ConversationRelay TwiML or an in-character blocked hangup."""
     form = await request.form()
@@ -126,10 +126,10 @@ async def twiml(
 @router.post("/voice", dependencies=[Depends(require_twilio_signature)])
 async def voice(
     request: Request,
-    settings: Settings = Depends(get_settings),
-    chapters: ChapterCatalog = Depends(get_chapters),
-    guard: FinOpsGuard = Depends(get_finops_guard),
-    memory_repo: SQLiteMemoryRepo = Depends(get_memory_repo),
+    settings: Annotated[Settings, Depends(get_settings)],
+    chapters: Annotated[ChapterCatalog, Depends(get_chapters)],
+    guard: Annotated[FinOpsGuard, Depends(get_finops_guard)],
+    memory_repo: Annotated[SQLiteMemoryRepo, Depends(get_memory_repo)],
 ) -> Response:
     """Compatibility alias for Twilio Voice URL configurations using /voice."""
     return await twiml(
@@ -148,8 +148,8 @@ async def voice(
 )
 async def call_status(
     request: Request,
-    session_repo: SQLiteSessionRepo = Depends(get_session_repo),
-    registry: SessionRegistry = Depends(get_registry),
+    session_repo: Annotated[SQLiteSessionRepo, Depends(get_session_repo)],
+    registry: Annotated[SessionRegistry, Depends(get_registry)],
 ) -> Response:
     """Persist Twilio's call duration and release the in-memory session."""
     form = await request.form()

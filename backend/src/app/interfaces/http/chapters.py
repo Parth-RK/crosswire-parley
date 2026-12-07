@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
@@ -52,7 +52,7 @@ def _serialize_chapter(chapter: ChapterProfile) -> dict[str, Any]:
 
 @router.get("/api/chapters")
 async def list_chapters(
-    chapters: ChapterCatalog = Depends(get_chapters),
+    chapters: Annotated[ChapterCatalog, Depends(get_chapters)],
 ) -> dict[str, Any]:
     default_id = chapters.default_chapter().chapter_id
     return {

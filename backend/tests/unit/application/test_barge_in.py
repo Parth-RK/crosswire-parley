@@ -5,11 +5,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
-from app.application.services.call_session import SessionRegistry
-from app.application.services.turn_orchestrator import TurnOrchestrator
-from app.domain.models.chapter import ChapterProfile
-from app.domain.models.state import ClientType, Difficulty
 from tests.conftest import (
     InMemoryChapterCatalog,
     InMemoryMemoryRepo,
@@ -18,6 +13,11 @@ from tests.conftest import (
     InMemoryUIEventBus,
     SlowStreamLLMGateway,
 )
+
+from app.application.services.call_session import SessionRegistry
+from app.application.services.turn_orchestrator import TurnOrchestrator
+from app.domain.models.chapter import ChapterProfile
+from app.domain.models.state import ClientType, Difficulty
 
 
 async def _make_slow_orchestrator(broker_profile: ChapterProfile):

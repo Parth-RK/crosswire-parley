@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Annotated
+
 from fastapi import Depends, HTTPException, Request, status
 
 from app.application.ports.chapters import ChapterCatalog
@@ -22,70 +25,74 @@ from app.infrastructure.twilio.security import (
 )
 from app.infrastructure.twilio.token_issuer import TwilioTokenIssuer
 
+logger = logging.getLogger(__name__)
+
 
 def get_container(request: Request) -> AppContainer:
     return request.app.state.container
 
 
-def get_settings(container: AppContainer = Depends(get_container)) -> Settings:
+def get_settings(container: Annotated[AppContainer, Depends(get_container)]) -> Settings:
     return container.settings
 
 
-def get_chapters(container: AppContainer = Depends(get_container)) -> ChapterCatalog:
+def get_chapters(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> ChapterCatalog:
     return container.chapters
 
 
 def get_finops_guard(
-    container: AppContainer = Depends(get_container),
+    container: Annotated[AppContainer, Depends(get_container)],
 ) -> FinOpsGuard:
     return container.finops_guard
 
 
 def get_verify_service(
-    container: AppContainer = Depends(get_container),
+    container: Annotated[AppContainer, Depends(get_container)],
 ) -> VerifyArtifactService:
     return container.verify_artifact
 
 
 def get_session_repo(
-    container: AppContainer = Depends(get_container),
+    container: Annotated[AppContainer, Depends(get_container)],
 ) -> SQLiteSessionRepo:
     return container.session_repo
 
 
 def get_memory_repo(
-    container: AppContainer = Depends(get_container),
+    container: Annotated[AppContainer, Depends(get_container)],
 ) -> SQLiteMemoryRepo:
     return container.memory_repo
 
 
 def get_flag_repo(
-    container: AppContainer = Depends(get_container),
+    container: Annotated[AppContainer, Depends(get_container)],
 ) -> SQLiteFlagRepo:
     return container.flag_repo
 
 
 def get_registry(
-    container: AppContainer = Depends(get_container),
+    container: Annotated[AppContainer, Depends(get_container)],
 ) -> SessionRegistry:
     return container.registry
 
 
 def get_token_limiter(
-    container: AppContainer = Depends(get_container),
+    container: Annotated[AppContainer, Depends(get_container)],
 ) -> SlidingWindowRateLimiter:
     return container.token_limiter
 
 
 def get_token_issuer(
-    container: AppContainer = Depends(get_container),
+    container: Annotated[AppContainer, Depends(get_container)],
 ) -> TwilioTokenIssuer:
     return container.token_issuer
 
 
 async def require_twilio_signature(
     request: Request,
-    settings: Settings = Depends(get_settings),
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> None:
     """Reject unsigned or forged Twilio webhook requests in production."""
     if not settings.enforce_signatures:
@@ -99,8 +106,8 @@ async def require_twilio_signature(
         try:
             form = await request.form()
             params.update({key: str(value) for key, value in form.items()})
-        except Exception:
-            pass
+        except (ValueError, RuntimeError, OSError) as exc:
+            logger.debug("Skipping form parsing during signature check: %s", exc)
 
     urls = http_url_candidates(
         settings.base_url,
