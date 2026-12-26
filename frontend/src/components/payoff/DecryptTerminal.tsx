@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
   Loader2,
@@ -37,11 +37,22 @@ export function DecryptTerminal({
   const [error, setError] = useState<string | null>(null);
   const [similarity, setSimilarity] = useState<number | null>(null);
   const [verified, setVerified] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const submitted = text.trim();
     if (!submitted || pending || !unlocked) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     setPending(true);
     setError(null);
@@ -53,7 +64,9 @@ export function DecryptTerminal({
         callerId,
         submittedText: submitted,
         chapterId,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted || abortRef.current !== controller) return;
       setSimilarity(result.similarity);
       setVerified(result.verified);
       if (result.verified && result.dossier) {
@@ -63,9 +76,12 @@ export function DecryptTerminal({
         });
       }
     } catch (caught) {
+      if (controller.signal.aborted || abortRef.current !== controller) return;
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      setPending(false);
+      if (abortRef.current === controller) {
+        setPending(false);
+      }
     }
   }
 

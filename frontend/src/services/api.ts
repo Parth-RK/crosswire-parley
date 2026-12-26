@@ -90,6 +90,7 @@ export async function verifyIntelArtifact(params: {
   callerId: string;
   submittedText: string;
   chapterId?: string;
+  signal?: AbortSignal;
 }): Promise<VerifyIntelResponse> {
   const response = await fetch("/api/verify-intel", {
     method: "POST",
@@ -99,6 +100,7 @@ export async function verifyIntelArtifact(params: {
       submitted_text: params.submittedText,
       chapter_id: params.chapterId,
     }),
+    signal: params.signal,
   });
 
   const payload = (await response.json().catch(() => null)) as

@@ -155,6 +155,7 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
 
   const hangup = useCallback(() => {
     sessionEpochRef.current += 1;
+    if (!callRef.current) setUiTokenState(null);
     teardown();
     setStatus("ended");
   }, [teardown]);
