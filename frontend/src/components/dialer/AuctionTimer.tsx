@@ -112,7 +112,7 @@ export function AuctionTimer({
           : "border-noir-600"
       }`}
     >
-      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <div className="sr-only" role="status">
         {announcement}
       </div>
       <div className="flex items-center justify-between border-b border-noir-700 px-4 py-3">

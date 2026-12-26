@@ -126,4 +126,42 @@ describe("useBrokerSocket", () => {
     expect(result.current.isEvaluating).toBe(false);
     expect(result.current.state?.turn_count).toBe(1);
   });
+
+  it("keeps isEvaluating true when fast NPC reply arrives before STATE_UPDATE and clears lastActivityAt on token drop", () => {
+    const { result, rerender } = renderHook(
+      ({ token }: { token: string | null }) =>
+        useBrokerSocket("caller-1", token),
+      { initialProps: { token: "tok-ok" as string | null } },
+    );
+    const ws = FakeWebSocket.instances[0];
+
+    act(() => {
+      ws.emitOpen();
+      ws.emitMessage({
+        event: "TRANSCRIPT",
+        role: "caller",
+        text: "Wire the file now.",
+      });
+    });
+    expect(result.current.isEvaluating).toBe(true);
+    expect(result.current.lastActivityAt).not.toBeNull();
+
+    const activityAfterCaller = result.current.lastActivityAt;
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+      ws.emitMessage({
+        event: "TRANSCRIPT",
+        role: "npc",
+        text: "Why should I?",
+      });
+    });
+    expect(result.current.isEvaluating).toBe(true);
+    // NPC reply (including idle warnings) must not reset the caller idle clock.
+    expect(result.current.lastActivityAt).toBe(activityAfterCaller);
+
+    rerender({ token: null });
+    expect(result.current.status).toBe("standby");
+    expect(result.current.isEvaluating).toBe(false);
+    expect(result.current.lastActivityAt).toBeNull();
+  });
 });

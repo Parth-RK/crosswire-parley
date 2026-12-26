@@ -45,6 +45,8 @@ export function DossierModal({
 }: DossierModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!result) return;
@@ -53,7 +55,7 @@ export function DossierModal({
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !dialogRef.current) return;
@@ -87,7 +89,7 @@ export function DossierModal({
       document.body.style.overflow = "";
       previousFocus?.focus?.();
     };
-  }, [result, onClose]);
+  }, [result]);
 
   if (!result) return null;
   const { dossier, similarity } = result;

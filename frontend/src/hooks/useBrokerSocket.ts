@@ -129,8 +129,7 @@ export function useBrokerSocket(
             setIsEvaluating(true);
             setLastActivityAt(now);
           } else if (role === "npc") {
-            evalBaselineTurnRef.current = null;
-            setIsEvaluating(false);
+            // Only seed activity from NPC frames; idle warnings also arrive as role="npc" and must not reset the 15s timer.
             setLastActivityAt((prev) => prev ?? now);
           }
           setTranscript((prev) => [...prev, entry].slice(-MAX_TRANSCRIPT_ITEMS));
@@ -176,6 +175,7 @@ export function useBrokerSocket(
     if (!enabled || !callerId || !uiToken) {
       setStatus("standby");
       setIsEvaluating(false);
+      setLastActivityAt(null);
       return;
     }
 

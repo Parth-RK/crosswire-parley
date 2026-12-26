@@ -81,4 +81,33 @@ describe("DossierModal", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it("preserves focus when parent rerenders with a new onClose reference", () => {
+    const result = makeResult("MEDIUM", "HARD");
+    const { rerender } = render(
+      <DossierModal
+        result={result}
+        tactics={{}}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+      />,
+    );
+
+    const escalateBtn = screen.getByRole("button", {
+      name: /escalate to hard/i,
+    });
+    escalateBtn.focus();
+    expect(escalateBtn).toHaveFocus();
+
+    rerender(
+      <DossierModal
+        result={result}
+        tactics={{}}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+      />,
+    );
+
+    expect(escalateBtn).toHaveFocus();
+  });
 });

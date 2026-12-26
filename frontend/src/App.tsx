@@ -124,6 +124,7 @@ export default function App() {
   } = useChapters();
   const { health, error: healthError } = useHealth();
   const [difficulty, setDifficulty] = useState<Difficulty | null>(null);
+  const [callDifficulty, setCallDifficulty] = useState<Difficulty | null>(null);
   const [dossier, setDossier] = useState<VerifyIntelResult | null>(null);
   const [sessionStatus, setSessionStatus] =
     useState<SessionStatusResponse | null>(null);
@@ -133,7 +134,7 @@ export default function App() {
   const wiretapRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const [liveStartedAt, setLiveStartedAt] = useState<number | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isIdleWarning, setIsIdleWarning] = useState(false);
 
   const handleWiretapScroll = useCallback(() => {
     const el = wiretapRef.current;
@@ -141,13 +142,6 @@ export default function App() {
     stickToBottomRef.current =
       el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   }, []);
-
-  useEffect(() => {
-    const el = wiretapRef.current;
-    if (el && stickToBottomRef.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [socket.transcript.length]);
 
   useEffect(() => {
     document.title = activeChapter
@@ -158,11 +152,9 @@ export default function App() {
   useEffect(() => {
     if (voice.status === "live") {
       setLiveStartedAt((prev) => prev ?? Date.now());
-      setNowMs(Date.now());
-      const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-      return () => window.clearInterval(id);
+    } else {
+      setLiveStartedAt(null);
     }
-    setLiveStartedAt(null);
   }, [voice.status]);
 
   useEffect(() => {
@@ -172,6 +164,7 @@ export default function App() {
         ? current
         : activeChapter.default_difficulty,
     );
+    setCallDifficulty(null);
     setDossier(null);
   }, [activeChapterId, activeChapter]);
 
@@ -181,6 +174,38 @@ export default function App() {
     socket.state.chapter_id === activeChapterId
       ? socket.state
       : null;
+
+  const visibleTranscript = activeState ? socket.transcript : [];
+  const lastTranscriptId =
+    visibleTranscript[visibleTranscript.length - 1]?.id ?? null;
+
+  useEffect(() => {
+    if (visibleTranscript.length === 0) {
+      stickToBottomRef.current = true;
+      return;
+    }
+    const el = wiretapRef.current;
+    if (el && stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [lastTranscriptId, visibleTranscript.length]);
+
+  const lastActivity = socket.lastActivityAt ?? liveStartedAt;
+
+  useEffect(() => {
+    if (voice.status !== "live" || socket.isEvaluating || lastActivity === null) {
+      setIsIdleWarning(false);
+      return;
+    }
+    const remainingMs = IDLE_WARNING_MS - (Date.now() - lastActivity);
+    if (remainingMs <= 0) {
+      setIsIdleWarning(true);
+      return;
+    }
+    setIsIdleWarning(false);
+    const id = window.setTimeout(() => setIsIdleWarning(true), remainingMs);
+    return () => window.clearTimeout(id);
+  }, [voice.status, socket.isEvaluating, lastActivity]);
 
   useEffect(() => {
     if (!callerId || !activeChapterId) {
@@ -237,11 +262,21 @@ export default function App() {
     activeChapter && selectedDifficulty
       ? activeChapter.difficulties[selectedDifficulty]
       : null;
+  const sessionDifficulty: Difficulty | null =
+    activeState &&
+    callDifficulty &&
+    activeChapter?.difficulties[callDifficulty]
+      ? callDifficulty
+      : selectedDifficulty;
+  const sessionTierMeta =
+    activeChapter && sessionDifficulty
+      ? activeChapter.difficulties[sessionDifficulty]
+      : tierMeta;
   const effectiveTotalSeconds =
     activeState && activeState.time_limit_sec > 0
       ? activeState.time_limit_sec
-      : (tierMeta?.time_limit_sec ?? 0);
-  const winThreshold = tierMeta?.win_threshold ?? 0;
+      : (sessionTierMeta?.time_limit_sec ?? 0);
+  const winThreshold = sessionTierMeta?.win_threshold ?? 0;
 
   const unlockedFromLive =
     Boolean(activeState?.intel_released) || activeState?.call_status === "WON";
@@ -253,12 +288,14 @@ export default function App() {
 
   const handleStart = useCallback(async () => {
     if (!activeChapterId || !selectedDifficulty) return;
+    setCallDifficulty(selectedDifficulty);
     setDossier(null);
     await voice.start(selectedDifficulty, activeChapterId);
   }, [selectedDifficulty, activeChapterId, voice]);
 
   const handleNewIdentity = useCallback(() => {
     if (busy) return;
+    setCallDifficulty(null);
     setDossier(null);
     setSessionStatus(null);
     rotateCallerId();
@@ -275,17 +312,16 @@ export default function App() {
     async (nextTier: Difficulty) => {
       if (!activeChapterId || busy) return;
       setDifficulty(nextTier);
+      setCallDifficulty(nextTier);
       setDossier(null);
       await voice.start(nextTier, activeChapterId);
     },
     [activeChapterId, busy, voice],
   );
 
-  const visibleTranscript = activeState ? socket.transcript : [];
   const elapsedSec = activeState
     ? Math.max(0, effectiveTotalSeconds - activeState.time_remaining_sec)
     : null;
-  const lastActivity = socket.lastActivityAt ?? liveStartedAt;
   const callPhase: CallPhase = (() => {
     if (activeState?.call_status && activeState.call_status !== "ACTIVE") {
       return "ended";
@@ -299,9 +335,7 @@ export default function App() {
     }
     if (voice.status === "live") {
       if (socket.isEvaluating) return "evaluating";
-      if (lastActivity !== null && nowMs - lastActivity >= IDLE_WARNING_MS) {
-        return "idle-warning";
-      }
+      if (isIdleWarning) return "idle-warning";
       return "live";
     }
     if (voice.status === "ended") return "ended";
@@ -309,11 +343,11 @@ export default function App() {
   })();
   const phaseMeta = PHASE_META[callPhase];
   const outcomeAnnouncement =
-    activeChapter && activeState?.call_status && activeState.call_status !== "ACTIVE"
+    activeChapter &&
+    activeState?.call_status &&
+    activeState.call_status !== "ACTIVE"
       ? `Call ended: ${callStatusLabel(activeState.call_status, activeChapter.rival_label)}.`
-      : activeState?.evaluation_failed
-        ? "Evaluator unavailable. Last turn was not scored."
-        : "";
+      : "";
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-noir-950 text-noir-200">
@@ -334,12 +368,7 @@ export default function App() {
       />
 
       <main className="relative z-10 mx-auto max-w-6xl px-4 pb-14 pt-6">
-        <div
-          className="sr-only"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
+        <div className="sr-only" role="status">
           {outcomeAnnouncement}
         </div>
         {chaptersError && (
@@ -535,17 +564,17 @@ export default function App() {
                 <PsychMeters
                   state={activeState}
                   winThreshold={winThreshold}
-                  initialStats={tierMeta}
+                  initialStats={sessionTierMeta ?? undefined}
                   npcCodename={activeChapter.npc_codename}
                   tactics={activeChapter.tactics}
                 />
 
                 {activeState &&
-                  selectedDifficulty &&
+                  sessionDifficulty &&
                   isLossStatus(activeState.call_status) && (
                     <PostLossDebrief
                       state={activeState}
-                      difficulty={selectedDifficulty}
+                      difficulty={sessionDifficulty}
                       winThreshold={winThreshold}
                       npcCodename={activeChapter.npc_codename}
                       rivalLabel={activeChapter.rival_label}
@@ -566,7 +595,6 @@ export default function App() {
                     <div className="flex items-center gap-2">
                       <span
                         role="status"
-                        aria-live="polite"
                         className={`inline-flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] ${phaseMeta.tone}`}
                       >
                         <span

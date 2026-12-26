@@ -148,7 +148,6 @@ export function PsychMeters({
       {evalFailed && (
         <div
           role="status"
-          aria-live="polite"
           className="flex items-center gap-2 border-b border-gold/50 bg-gold/10 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-gold"
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
