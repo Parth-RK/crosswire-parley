@@ -256,3 +256,49 @@ async def test_duration_billing_rolls_back_when_finops_write_fails(
     row = await sessions.get_session("CA-ROLLBACK")
     assert row is not None and row.duration_sec == 0
     assert await finops.get_daily_seconds_used(caller_id) == 0
+
+
+async def test_concurrent_write_is_isolated_from_failing_transaction(
+    sqlite_db: Database,
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    finops = SQLiteFinOpsRepo(sqlite_db)
+    memory = SQLiteMemoryRepo(sqlite_db)
+    flags = SQLiteFlagRepo(sqlite_db)
+    sessions = SQLiteSessionRepo(sqlite_db, finops_repo=finops, memory_repo=memory)
+
+    caller_id = "browser-iso"
+    await sessions.create_session(
+        call_sid="CA-ISO",
+        caller_id=caller_id,
+        chapter_id="the_broker",
+        client_type="browser_sdk",
+        difficulty="MEDIUM",
+        session_intel_sentence="The red ledger is buried under Pier Nine at midnight.",
+    )
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pause_then_fail(cid: str, seconds: int) -> None:
+        entered.set()
+        await release.wait()
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(finops, "_add_daily_seconds_tx", pause_then_fail)
+    failing_task = asyncio.create_task(sessions.record_call_duration("CA-ISO", 120))
+    await entered.wait()
+
+    sibling_task = asyncio.create_task(flags.set_kill_switch(True))
+    await asyncio.sleep(0.02)
+    release.set()
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await failing_task
+    await sibling_task
+
+    row = await sessions.get_session("CA-ISO")
+    assert row is not None and row.duration_sec == 0
+    assert await flags.is_kill_switch_active() is True

@@ -56,7 +56,7 @@ class SQLiteFinOpsRepo:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    async def _ensure_today(self, caller_id: str) -> int:
+    async def _ensure_today_tx(self, caller_id: str) -> int:
         today = utc_today()
         await self._db.execute(
             "INSERT OR IGNORE INTO caller_finops (caller_id, last_call_date) VALUES (?, ?)",
@@ -72,7 +72,6 @@ class SQLiteFinOpsRepo:
             """,
             (today, caller_id, today),
         )
-        await self._db.commit()
         row = await self._db.fetchone(
             "SELECT daily_seconds_used FROM caller_finops WHERE caller_id = ?",
             (caller_id,),
@@ -80,15 +79,13 @@ class SQLiteFinOpsRepo:
         return int(row["daily_seconds_used"]) if row else 0
 
     async def get_daily_seconds_used(self, caller_id: str) -> int:
-        return await self._ensure_today(caller_id)
+        async with self._db.transaction():
+            return await self._ensure_today_tx(caller_id)
 
     async def _add_daily_seconds_tx(self, caller_id: str, seconds: int) -> None:
         """Update caller_finops inside the caller's open SQLite transaction."""
         today = utc_today()
-        await self._db.execute(
-            "INSERT OR IGNORE INTO caller_finops (caller_id, last_call_date) VALUES (?, ?)",
-            (caller_id, today),
-        )
+        await self._ensure_today_tx(caller_id)
         await self._db.execute(
             """
             UPDATE caller_finops
@@ -106,13 +103,13 @@ class SQLiteFinOpsRepo:
     async def add_daily_seconds(self, caller_id: str, seconds: int) -> int:
         if seconds < 0:
             raise ValueError("seconds must be non-negative")
-        await self._add_daily_seconds_tx(caller_id, seconds)
-        await self._db.commit()
-        row = await self._db.fetchone(
-            "SELECT daily_seconds_used FROM caller_finops WHERE caller_id = ?",
-            (caller_id,),
-        )
-        return int(row["daily_seconds_used"]) if row else int(seconds)
+        async with self._db.transaction():
+            await self._add_daily_seconds_tx(caller_id, seconds)
+            row = await self._db.fetchone(
+                "SELECT daily_seconds_used FROM caller_finops WHERE caller_id = ?",
+                (caller_id,),
+            )
+            return int(row["daily_seconds_used"]) if row else int(seconds)
 
 
 class SQLiteMemoryRepo:
@@ -121,7 +118,7 @@ class SQLiteMemoryRepo:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    async def _ensure_row(self, caller_id: str, chapter_id: str) -> None:
+    async def _ensure_row_tx(self, caller_id: str, chapter_id: str) -> None:
         await self._db.execute(
             """
             INSERT OR IGNORE INTO caller_chapter_memory (caller_id, chapter_id)
@@ -129,12 +126,11 @@ class SQLiteMemoryRepo:
             """,
             (caller_id, chapter_id),
         )
-        await self._db.commit()
 
-    async def get_caller_memory(
+    async def _get_caller_memory_tx(
         self, caller_id: str, chapter_id: str
     ) -> ReturningCallerContext:
-        await self._ensure_row(caller_id, chapter_id)
+        await self._ensure_row_tx(caller_id, chapter_id)
         row = await self._db.fetchone(
             """
             SELECT * FROM caller_chapter_memory
@@ -153,12 +149,18 @@ class SQLiteMemoryRepo:
             total_attempts=int(row["total_attempts"] or 0),
         )
 
-    async def record_call_start(
+    async def get_caller_memory(
+        self, caller_id: str, chapter_id: str
+    ) -> ReturningCallerContext:
+        async with self._db.transaction():
+            return await self._get_caller_memory_tx(caller_id, chapter_id)
+
+    async def _record_call_start_tx(
         self, caller_id: str, chapter_id: str, difficulty: str
     ) -> ReturningCallerContext:
         if difficulty not in VALID_DIFFICULTIES:
             raise ValueError(f"invalid difficulty: {difficulty!r}")
-        await self._ensure_row(caller_id, chapter_id)
+        await self._ensure_row_tx(caller_id, chapter_id)
         await self._db.execute(
             """
             UPDATE caller_chapter_memory
@@ -169,8 +171,13 @@ class SQLiteMemoryRepo:
             """,
             (difficulty, caller_id, chapter_id),
         )
-        await self._db.commit()
-        return await self.get_caller_memory(caller_id, chapter_id)
+        return await self._get_caller_memory_tx(caller_id, chapter_id)
+
+    async def record_call_start(
+        self, caller_id: str, chapter_id: str, difficulty: str
+    ) -> ReturningCallerContext:
+        async with self._db.transaction():
+            return await self._record_call_start_tx(caller_id, chapter_id, difficulty)
 
     async def update_caller_memory(
         self,
@@ -187,31 +194,31 @@ class SQLiteMemoryRepo:
         if difficulty is not None and difficulty not in VALID_DIFFICULTIES:
             raise ValueError(f"invalid difficulty: {difficulty!r}")
 
-        current = await self.get_caller_memory(caller_id, chapter_id)
-        merged_aliases = _dedupe([*current.claimed_aliases, *aliases])
-        merged_weaknesses = _dedupe([*current.exposed_weaknesses, *weaknesses])
+        async with self._db.transaction():
+            current = await self._get_caller_memory_tx(caller_id, chapter_id)
+            merged_aliases = _dedupe([*current.claimed_aliases, *aliases])
+            merged_weaknesses = _dedupe([*current.exposed_weaknesses, *weaknesses])
 
-        await self._db.execute(
-            """
-            UPDATE caller_chapter_memory
-               SET last_outcome = ?,
-                   last_difficulty = ?,
-                   claimed_aliases = ?,
-                   exposed_weaknesses = ?,
-                   updated_at = datetime('now')
-             WHERE caller_id = ? AND chapter_id = ?
-            """,
-            (
-                outcome or current.last_outcome,
-                difficulty or current.last_difficulty.value,
-                json.dumps(merged_aliases),
-                json.dumps(merged_weaknesses),
-                caller_id,
-                chapter_id,
-            ),
-        )
-        await self._db.commit()
-        return await self.get_caller_memory(caller_id, chapter_id)
+            await self._db.execute(
+                """
+                UPDATE caller_chapter_memory
+                   SET last_outcome = ?,
+                       last_difficulty = ?,
+                       claimed_aliases = ?,
+                       exposed_weaknesses = ?,
+                       updated_at = datetime('now')
+                 WHERE caller_id = ? AND chapter_id = ?
+                """,
+                (
+                    outcome or current.last_outcome,
+                    difficulty or current.last_difficulty.value,
+                    json.dumps(merged_aliases),
+                    json.dumps(merged_weaknesses),
+                    caller_id,
+                    chapter_id,
+                ),
+            )
+            return await self._get_caller_memory_tx(caller_id, chapter_id)
 
 
 class SQLiteSessionRepo:
@@ -261,24 +268,24 @@ class SQLiteSessionRepo:
         if difficulty not in VALID_DIFFICULTIES:
             raise ValueError(f"invalid difficulty: {difficulty!r}")
 
-        await self._memory.record_call_start(caller_id, chapter_id, difficulty)
-        await self._db.execute(
-            """
-            INSERT INTO call_sessions (
-                call_sid, caller_id, chapter_id, client_type, difficulty, session_intel_sentence
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                call_sid,
-                caller_id,
-                chapter_id,
-                client_type,
-                difficulty,
-                session_intel_sentence,
-            ),
-        )
-        await self._db.commit()
-        session = await self.get_session(call_sid)
+        async with self._db.transaction():
+            await self._memory._record_call_start_tx(caller_id, chapter_id, difficulty)
+            await self._db.execute(
+                """
+                INSERT INTO call_sessions (
+                    call_sid, caller_id, chapter_id, client_type, difficulty, session_intel_sentence
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    call_sid,
+                    caller_id,
+                    chapter_id,
+                    client_type,
+                    difficulty,
+                    session_intel_sentence,
+                ),
+            )
+            session = await self.get_session(call_sid)
         if session is None:  # pragma: no cover - defensive
             raise RuntimeError(f"failed to create session {call_sid!r}")
         return session
@@ -317,18 +324,18 @@ class SQLiteSessionRepo:
     async def set_intel_released(
         self, call_sid: str, released: bool = True
     ) -> None:
-        await self._db.execute(
-            "UPDATE call_sessions SET intel_released = ? WHERE call_sid = ?",
-            (1 if released else 0, call_sid),
-        )
-        await self._db.commit()
+        async with self._db.transaction():
+            await self._db.execute(
+                "UPDATE call_sessions SET intel_released = ? WHERE call_sid = ?",
+                (1 if released else 0, call_sid),
+            )
 
     async def mark_intel_verified(self, call_sid: str) -> None:
-        await self._db.execute(
-            "UPDATE call_sessions SET intel_verified = 1 WHERE call_sid = ?",
-            (call_sid,),
-        )
-        await self._db.commit()
+        async with self._db.transaction():
+            await self._db.execute(
+                "UPDATE call_sessions SET intel_verified = 1 WHERE call_sid = ?",
+                (call_sid,),
+            )
 
     async def record_call_duration(self, call_sid: str, duration_sec: int) -> int:
         if duration_sec < 0:
@@ -411,17 +418,17 @@ class SQLiteFlagRepo:
         return row["flag_value"] if row else default
 
     async def set_flag(self, flag_key: str, flag_value: str) -> None:
-        await self._db.execute(
-            """
-            INSERT INTO system_flags (flag_key, flag_value, updated_at)
-            VALUES (?, ?, datetime('now'))
-            ON CONFLICT(flag_key) DO UPDATE SET
-                flag_value = excluded.flag_value,
-                updated_at = datetime('now')
-            """,
-            (flag_key, flag_value),
-        )
-        await self._db.commit()
+        async with self._db.transaction():
+            await self._db.execute(
+                """
+                INSERT INTO system_flags (flag_key, flag_value, updated_at)
+                VALUES (?, ?, datetime('now'))
+                ON CONFLICT(flag_key) DO UPDATE SET
+                    flag_value = excluded.flag_value,
+                    updated_at = datetime('now')
+                """,
+                (flag_key, flag_value),
+            )
 
     async def is_kill_switch_active(self) -> bool:
         value = await self.get_flag("kill_switch_active", "false")
