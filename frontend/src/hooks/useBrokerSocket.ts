@@ -2,17 +2,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
   BrokerState,
+  SocketStatus,
   TranscriptEntry,
   TranscriptRole,
 } from "../types/broker";
 
 const MAX_RECONNECT_DELAY_MS = 8_000;
 const MAX_TRANSCRIPT_ITEMS = 50;
+const WS_POLICY_VIOLATION = 1008;
 
 export interface BrokerSocket {
   state: BrokerState | null;
   transcript: TranscriptEntry[];
   connected: boolean;
+  status: SocketStatus;
+  authError: string | null;
   reconnectCount: number;
 }
 
@@ -24,15 +28,19 @@ interface RawTranscriptFrame {
 }
 
 /**
- * Reconnectable read-only subscription to `/ws/ui/{caller_id}`.
+ * Authenticated, reconnectable read-only subscription to `/ws/ui/{caller_id}`.
+ * Stays in clean standby when `uiToken` is null (no socket opened, no 1008 error).
  */
 export function useBrokerSocket(
   callerId: string,
+  uiToken: string | null,
   enabled = true,
 ): BrokerSocket {
   const [state, setState] = useState<BrokerState | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [connected, setConnected] = useState(false);
+  const [status, setStatus] = useState<SocketStatus>("standby");
+  const [authError, setAuthError] = useState<string | null>(null);
   const [reconnectCount, setReconnectCount] = useState(0);
 
   const socketRef = useRef<WebSocket | null>(null);
@@ -42,11 +50,18 @@ export function useBrokerSocket(
   const lastCallSidRef = useRef<string | null>(null);
   const entryCounterRef = useRef(0);
 
-  const connect = useCallback(() => {
-    if (!enabled || !callerId) return;
+  useEffect(() => {
+    lastCallSidRef.current = null;
+    setState(null);
+    setTranscript([]);
+  }, [callerId]);
 
+  const connect = useCallback(() => {
+    if (!enabled || !callerId || !uiToken) return;
+
+    setStatus(attemptRef.current > 0 ? "retrying" : "connecting");
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${protocol}//${window.location.host}/ws/ui/${encodeURIComponent(callerId)}`;
+    const url = `${protocol}//${window.location.host}/ws/ui/${encodeURIComponent(callerId)}?token=${encodeURIComponent(uiToken)}`;
     const socket = new WebSocket(url);
     socketRef.current = socket;
 
@@ -54,6 +69,8 @@ export function useBrokerSocket(
       if (socketRef.current !== socket) return;
       attemptRef.current = 0;
       setConnected(true);
+      setStatus("live");
+      setAuthError(null);
     };
 
     socket.onmessage = (event: MessageEvent<string>) => {
@@ -95,11 +112,17 @@ export function useBrokerSocket(
       if (socketRef.current === socket) socket.close();
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event: CloseEvent) => {
       if (socketRef.current !== socket) return;
       setConnected(false);
       socketRef.current = null;
       if (closedByUsRef.current) return;
+
+      if (event.code === WS_POLICY_VIOLATION) {
+        setStatus("auth-error");
+        setAuthError("State stream token rejected or expired.");
+        return;
+      }
 
       const delay = Math.min(
         MAX_RECONNECT_DELAY_MS,
@@ -107,15 +130,23 @@ export function useBrokerSocket(
       );
       attemptRef.current += 1;
       setReconnectCount((count) => count + 1);
+      setStatus("retrying");
       retryRef.current = window.setTimeout(connect, delay);
     };
-  }, [callerId, enabled]);
+  }, [callerId, uiToken, enabled]);
 
   useEffect(() => {
     closedByUsRef.current = false;
-    lastCallSidRef.current = null;
-    setState(null);
-    setTranscript([]);
+    attemptRef.current = 0;
+    setReconnectCount(0);
+    setAuthError(null);
+
+    if (!enabled || !callerId || !uiToken) {
+      setConnected(false);
+      setStatus("standby");
+      return;
+    }
+
     connect();
 
     return () => {
@@ -129,7 +160,7 @@ export function useBrokerSocket(
       current?.close();
       setConnected(false);
     };
-  }, [connect]);
+  }, [callerId, uiToken, enabled, connect]);
 
-  return { state, transcript, connected, reconnectCount };
+  return { state, transcript, connected, status, authError, reconnectCount };
 }

@@ -8,7 +8,12 @@ import {
   WifiOff,
 } from "lucide-react";
 
-import type { ChapterSummary, VoiceStatus } from "../../types/broker";
+import type {
+  ChapterSummary,
+  HealthResponse,
+  SocketStatus,
+  VoiceStatus,
+} from "../../types/broker";
 
 const VOICE_STATUS_LABEL: Record<VoiceStatus, string> = {
   idle: "LINE COLD",
@@ -22,11 +27,14 @@ const VOICE_STATUS_LABEL: Record<VoiceStatus, string> = {
 
 interface HeaderBarProps {
   chapters: ChapterSummary[];
-  activeChapter: ChapterSummary;
+  activeChapter: ChapterSummary | null;
   onSelectChapter: (chapterId: string) => void;
   busy: boolean;
   voiceStatus: VoiceStatus;
-  socketConnected: boolean;
+  socketStatus: SocketStatus;
+  reconnectCount: number;
+  health: HealthResponse | null;
+  healthError: string | null;
 }
 
 export function HeaderBar({
@@ -35,7 +43,10 @@ export function HeaderBar({
   onSelectChapter,
   busy,
   voiceStatus,
-  socketConnected,
+  socketStatus,
+  reconnectCount,
+  health,
+  healthError,
 }: HeaderBarProps) {
   const voiceTone =
     voiceStatus === "live"
@@ -45,6 +56,33 @@ export function HeaderBar({
         : voiceStatus === "idle" || voiceStatus === "ended"
           ? "border-noir-600 bg-noir-800 text-noir-400"
           : "border-gold/50 bg-gold/10 text-gold";
+
+  const socketTone =
+    socketStatus === "live"
+      ? "border-crt/40 bg-crt/[0.06] text-crt/80"
+      : socketStatus === "auth-error"
+        ? "border-alert/50 bg-alert/10 text-alert"
+        : socketStatus === "retrying"
+          ? "border-gold/50 bg-gold/10 text-gold"
+          : "border-noir-600 bg-noir-800 text-noir-400";
+
+  const socketLabel =
+    socketStatus === "live"
+      ? "state bus live"
+      : socketStatus === "connecting"
+        ? "state bus connecting"
+        : socketStatus === "retrying"
+          ? `state bus retry #${reconnectCount}`
+          : socketStatus === "auth-error"
+            ? "state bus auth error"
+            : "state bus standby";
+
+  const title = activeChapter
+    ? activeChapter.title.toUpperCase()
+    : "OFFLINE";
+  const subtitle = activeChapter
+    ? `${activeChapter.subtitle} // v${activeChapter.version}`
+    : "awaiting chapter catalog";
 
   return (
     <>
@@ -56,42 +94,43 @@ export function HeaderBar({
             </div>
             <div>
               <div className="animate-flicker font-display text-2xl leading-none tracking-[0.18em] text-white">
-                {activeChapter.title.toUpperCase()}
+                {title}
               </div>
               <div className="font-mono text-[9px] uppercase tracking-[0.28em] text-noir-500">
-                {activeChapter.subtitle} // v{activeChapter.version}
+                {subtitle}
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {chapters.length > 1 ? (
-              <label className="inline-flex items-center gap-2 border border-noir-600 bg-noir-900 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.16em] text-noir-300">
-                <BookOpen className="h-3 w-3 text-crt" />
-                <select
-                  aria-label="Select chapter"
-                  value={activeChapter.chapter_id}
-                  disabled={busy}
-                  onChange={(e) => onSelectChapter(e.target.value)}
-                  className="bg-transparent text-noir-200 focus:outline-none disabled:opacity-50"
-                >
-                  {chapters.map((ch) => (
-                    <option
-                      key={ch.chapter_id}
-                      value={ch.chapter_id}
-                      className="bg-noir-900 text-noir-200"
-                    >
-                      {ch.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 border border-noir-600 bg-noir-900 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.18em] text-noir-300">
-                <BookOpen className="h-3 w-3 text-crt" />
-                CH1: {activeChapter.title}
-              </span>
-            )}
+            {activeChapter &&
+              (chapters.length > 1 ? (
+                <label className="inline-flex items-center gap-2 border border-noir-600 bg-noir-900 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.16em] text-noir-300">
+                  <BookOpen className="h-3 w-3 text-crt" />
+                  <select
+                    aria-label="Select chapter"
+                    value={activeChapter.chapter_id}
+                    disabled={busy}
+                    onChange={(e) => onSelectChapter(e.target.value)}
+                    className="bg-transparent text-noir-200 focus:outline-none disabled:opacity-50"
+                  >
+                    {chapters.map((ch) => (
+                      <option
+                        key={ch.chapter_id}
+                        value={ch.chapter_id}
+                        className="bg-noir-900 text-noir-200"
+                      >
+                        {ch.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 border border-noir-600 bg-noir-900 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.18em] text-noir-300">
+                  <BookOpen className="h-3 w-3 text-crt" />
+                  CH1: {activeChapter.title}
+                </span>
+              ))}
 
             <span
               className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.18em] ${voiceTone}`}
@@ -107,18 +146,14 @@ export function HeaderBar({
             </span>
 
             <span
-              className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.18em] ${
-                socketConnected
-                  ? "border-crt/40 bg-crt/[0.06] text-crt/80"
-                  : "border-alert/40 bg-alert/10 text-alert"
-              }`}
+              className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.18em] ${socketTone}`}
             >
-              {socketConnected ? (
+              {socketStatus === "live" ? (
                 <Wifi className="h-3 w-3" />
               ) : (
                 <WifiOff className="h-3 w-3" />
               )}
-              {socketConnected ? "state bus live" : "state bus retry"}
+              {socketLabel}
             </span>
           </div>
         </div>
@@ -126,13 +161,38 @@ export function HeaderBar({
 
       <div className="relative z-10 border-b border-noir-800 bg-noir-900/50">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2 font-mono text-[9px] uppercase tracking-[0.22em] text-noir-500">
-          <span className="text-crt/70">inbound only</span>
-          <span>$25 zero-recharge</span>
-          <span>browser voice sdk</span>
-          <span>sqlite wal</span>
-          <span className="text-alert/80">
-            {activeChapter.rival_label} is holding
-          </span>
+          {health ? (
+            <>
+              <span className={health.kill_switch ? "text-alert" : "text-crt/70"}>
+                {health.kill_switch ? "kill switch active" : "service online"}
+              </span>
+              <span>active calls: {health.active_calls}</span>
+              <span className={health.twilio_configured ? "text-crt/70" : "text-gold"}>
+                {health.twilio_configured
+                  ? "twilio configured"
+                  : "twilio unconfigured"}
+              </span>
+              <span className={health.enforce_signatures ? "text-crt/70" : "text-gold"}>
+                {health.enforce_signatures
+                  ? "signatures enforced"
+                  : "signatures off (dev)"}
+              </span>
+              <span>
+                caps: ${health.usage_alert_usd} alert / ${health.usage_kill_switch_usd} kill
+              </span>
+            </>
+          ) : (
+            <span className={healthError ? "text-alert" : "text-noir-500"}>
+              {healthError
+                ? `health unreachable (${healthError})`
+                : "checking server health..."}
+            </span>
+          )}
+          {activeChapter && (
+            <span className="text-alert/80">
+              {activeChapter.rival_label} is holding
+            </span>
+          )}
         </div>
       </div>
     </>

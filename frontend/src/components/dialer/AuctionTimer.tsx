@@ -12,6 +12,7 @@ interface AuctionTimerProps {
   totalSeconds: number;
   running: boolean;
   connected: boolean;
+  modeLabel: string;
   callStatus: CallStatus | undefined;
   npcCodename: string;
   rivalLabel: string;
@@ -42,6 +43,7 @@ export function AuctionTimer({
   totalSeconds,
   running,
   connected,
+  modeLabel,
   callStatus,
   npcCodename,
   rivalLabel,
@@ -172,7 +174,7 @@ export function AuctionTimer({
             </div>
             <div className="border border-noir-700 bg-noir-950/60 px-2 py-1.5">
               <div className="text-noir-500">mode</div>
-              <div className="text-noir-200">browser</div>
+              <div className="text-noir-200">{modeLabel}</div>
             </div>
             <div className="border border-noir-700 bg-noir-950/60 px-2 py-1.5">
               <div className="text-noir-500">fuse</div>

@@ -18,11 +18,19 @@ export interface TranscriptEntry {
   tactic: string;
 }
 
+export interface StateDelta {
+  compliance: number;
+  suspicion: number;
+  patience: number;
+  leverage_exposed: number;
+}
+
 export interface BrokerState {
   event: BrokerEventName;
   chapter_id: string;
   call_sid: string;
   turn_count: number;
+  time_limit_sec: number;
   time_remaining_sec: number;
   compliance: number;
   suspicion: number;
@@ -33,7 +41,19 @@ export interface BrokerState {
   memory_flags: string[];
   intel_released: boolean;
   call_status: CallStatus;
+  last_intent: string | null;
+  last_tone: string | null;
+  last_delta: StateDelta | null;
+  contradiction_detail: string | null;
+  evaluation_failed: boolean;
 }
+
+export type SocketStatus =
+  | "standby"
+  | "connecting"
+  | "live"
+  | "retrying"
+  | "auth-error";
 
 export interface DifficultyMetadata {
   label: string;
@@ -86,7 +106,30 @@ export interface Dossier {
 export interface VerifyIntelResponse {
   verified: boolean;
   similarity: number;
-  dossier: Dossier;
+  dossier: Dossier | null;
+}
+
+export interface SessionStatusResponse {
+  caller_id: string;
+  chapter_id: string | null;
+  has_released_session: boolean;
+  call_sid?: string;
+  difficulty?: Difficulty;
+  call_status?: CallStatus;
+  duration_sec?: number;
+  intel_released: boolean;
+  intel_verified: boolean;
+}
+
+export interface HealthResponse {
+  status: string;
+  kill_switch: boolean;
+  active_calls: number;
+  chapters: string[];
+  enforce_signatures: boolean;
+  usage_alert_usd: number;
+  usage_kill_switch_usd: number;
+  twilio_configured: boolean;
 }
 
 export interface VerifyIntelResult {

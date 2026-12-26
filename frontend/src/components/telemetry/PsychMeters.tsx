@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  AlertTriangle,
   BrainCircuit,
   Crosshair,
   Eye,
@@ -7,14 +8,23 @@ import {
   KeyRound,
 } from "lucide-react";
 
-import { percent } from "../../services/format";
+import { percent, titleCase } from "../../services/format";
 import type { BrokerState, TacticMetadata } from "../../types/broker";
 import { MemoryFlagsList } from "./MemoryFlagsList";
 import { TacticBadge } from "./TacticBadge";
 
+function formatDelta(value: number | undefined): string | null {
+  if (value === undefined) return null;
+  const pts = Math.round(value * 100);
+  if (pts === 0) return null;
+  return pts > 0 ? `+${pts}%` : `${pts}%`;
+}
+
 interface MeterProps {
   label: string;
   value: number;
+  delta?: number;
+  positiveIsGood?: boolean;
   icon: LucideIcon;
   barClass: string;
   textClass: string;
@@ -25,6 +35,8 @@ interface MeterProps {
 function Meter({
   label,
   value,
+  delta,
+  positiveIsGood = true,
   icon: Icon,
   barClass,
   textClass,
@@ -33,6 +45,9 @@ function Meter({
 }: MeterProps) {
   const width = percent(value);
   const markerLeft = markerAt === undefined ? null : percent(markerAt);
+  const deltaText = formatDelta(delta);
+  const isGood =
+    delta !== undefined && (positiveIsGood ? delta > 0 : delta < 0);
   return (
     <div>
       <div className="flex items-baseline justify-between gap-3">
@@ -42,9 +57,20 @@ function Meter({
             {label}
           </span>
         </div>
-        <span className={`font-mono text-xs tabular-nums ${textClass}`}>
-          {width.toString().padStart(2, "0")}%
-        </span>
+        <div className="flex items-baseline gap-2">
+          {deltaText && (
+            <span
+              className={`font-mono text-[10px] tabular-nums ${
+                isGood ? "text-crt" : "text-alert"
+              }`}
+            >
+              {deltaText}
+            </span>
+          )}
+          <span className={`font-mono text-xs tabular-nums ${textClass}`}>
+            {width.toString().padStart(2, "0")}%
+          </span>
+        </div>
       </div>
       <div className="relative mt-2 h-1.5 overflow-hidden bg-noir-700">
         <div
@@ -81,9 +107,11 @@ export function PsychMeters({
   const suspicion = state?.suspicion ?? 0.1;
   const patience = state?.patience ?? 1;
   const leverage = state?.leverage_exposed ?? 0;
+  const delta = state?.last_delta ?? undefined;
   const flags = state?.memory_flags ?? [];
   const liesDetected = state?.caller_lies_detected ?? 0;
   const winPercent = percent(winThreshold);
+  const evalFailed = Boolean(state?.evaluation_failed);
 
   return (
     <section className="border border-noir-600 bg-noir-900/80">
@@ -99,10 +127,35 @@ export function PsychMeters({
         </span>
       </header>
 
+      {evalFailed && (
+        <div className="flex items-center gap-2 border-b border-gold/50 bg-gold/10 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-gold">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          Evaluator unavailable — last turn was not scored; meters unchanged.
+        </div>
+      )}
+
+      {!evalFailed && (state?.last_intent || state?.last_tone) && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-noir-700/80 bg-noir-950/50 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em]">
+          <span className="text-noir-500">last turn:</span>
+          {state.last_intent && (
+            <span className="border border-crt/35 bg-crt/10 px-1.5 py-0.5 text-crt">
+              intent {titleCase(state.last_intent)}
+            </span>
+          )}
+          {state.last_tone && (
+            <span className="border border-noir-600 bg-noir-800 px-1.5 py-0.5 text-noir-300">
+              tone {titleCase(state.last_tone)}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="space-y-4 px-4 py-4">
         <Meter
           label="Compliance"
           value={compliance}
+          delta={delta?.compliance}
+          positiveIsGood
           icon={Crosshair}
           barClass="bg-crt shadow-[0_0_12px_rgba(88,255,161,0.55)]"
           textClass="text-crt"
@@ -112,6 +165,8 @@ export function PsychMeters({
         <Meter
           label="Suspicion"
           value={suspicion}
+          delta={delta?.suspicion}
+          positiveIsGood={false}
           icon={Eye}
           barClass={
             suspicion >= 0.7
@@ -124,6 +179,8 @@ export function PsychMeters({
         <Meter
           label="Patience"
           value={patience}
+          delta={delta?.patience}
+          positiveIsGood
           icon={HeartPulse}
           barClass={
             patience <= 0.3
@@ -136,6 +193,8 @@ export function PsychMeters({
         <Meter
           label="Leverage Exposed"
           value={leverage}
+          delta={delta?.leverage_exposed}
+          positiveIsGood={false}
           icon={KeyRound}
           barClass="bg-sky-400"
           textClass="text-sky-300"
@@ -149,7 +208,11 @@ export function PsychMeters({
         liesDetected={liesDetected}
       />
 
-      <MemoryFlagsList flags={flags} liesDetected={liesDetected} />
+      <MemoryFlagsList
+        flags={flags}
+        liesDetected={liesDetected}
+        contradictionDetail={state?.contradiction_detail}
+      />
     </section>
   );
 }

@@ -3,11 +3,13 @@ import { FileWarning } from "lucide-react";
 interface MemoryFlagsListProps {
   flags: string[];
   liesDetected: number;
+  contradictionDetail?: string | null;
 }
 
 export function MemoryFlagsList({
   flags,
   liesDetected,
+  contradictionDetail,
 }: MemoryFlagsListProps) {
   return (
     <div className="border-t border-noir-700 px-4 py-4">
@@ -24,6 +26,11 @@ export function MemoryFlagsList({
           </span>
         )}
       </div>
+      {contradictionDetail && (
+        <p className="mt-2 border border-alert/40 bg-alert/10 px-2 py-1 font-mono text-[10px] text-alert">
+          Contradiction: {contradictionDetail}
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap gap-1.5">
         {flags.length === 0 ? (
           <span className="font-mono text-[11px] text-noir-600">

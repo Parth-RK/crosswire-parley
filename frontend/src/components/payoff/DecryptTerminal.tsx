@@ -18,6 +18,7 @@ interface DecryptTerminalProps {
   matchThreshold: number;
   npcCodename: string;
   unlocked: boolean;
+  alreadyVerified?: boolean;
   onVerified: (result: VerifyIntelResult) => void;
 }
 
@@ -28,6 +29,7 @@ export function DecryptTerminal({
   matchThreshold,
   npcCodename,
   unlocked,
+  alreadyVerified = false,
   onVerified,
 }: DecryptTerminalProps) {
   const [text, setText] = useState("");
@@ -54,7 +56,7 @@ export function DecryptTerminal({
       });
       setSimilarity(result.similarity);
       setVerified(result.verified);
-      if (result.verified) {
+      if (result.verified && result.dossier) {
         onVerified({
           dossier: result.dossier,
           similarity: result.similarity,
@@ -105,6 +107,11 @@ export function DecryptTerminal({
             >
               Type the sentence exactly as you heard it. Typos are forgiven.
             </label>
+            {alreadyVerified && (
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-crt/80">
+                Session previously verified — re-enter to reopen the dossier.
+              </p>
+            )}
             <div className="flex items-center gap-2 border border-crt/30 bg-black/50 px-3 py-2 focus-within:border-crt/70">
               <ChevronRight className="h-4 w-4 shrink-0 text-crt" />
               <input
@@ -115,7 +122,7 @@ export function DecryptTerminal({
                 maxLength={2000}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="the red ledger is buried under pier nine..."
+                placeholder="type the exact sentence you heard..."
                 className="min-w-0 flex-1 bg-transparent font-mono text-sm text-crt placeholder:text-crt/25 focus:outline-none"
               />
             </div>

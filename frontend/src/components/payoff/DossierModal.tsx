@@ -178,7 +178,9 @@ export function DossierModal({
                 className="inline-flex items-center gap-2 border border-gold/70 bg-gold/15 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.2em] text-gold transition hover:bg-gold/25"
               >
                 <ArrowUpRight className="h-3.5 w-3.5" />
-                Escalate to {dossier.next_tier}
+                {dossier.next_tier === dossier.difficulty
+                  ? `Replay ${dossier.difficulty}`
+                  : `Escalate to ${dossier.next_tier}`}
               </button>
             )}
             <button
