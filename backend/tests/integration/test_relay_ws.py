@@ -69,6 +69,7 @@ def test_ui_websocket_rejects_missing_and_mismatched_tokens(tmp_path) -> None:
         assert signer.verify("browser-ws", "nodot", now=1000) is False
         assert signer.verify("browser-ws", "².x", now=1000) is False
         assert signer.verify("browser-ws", "9999999999.é", now=1000) is False
+        assert signer.verify("browser-ws", "9" * 4301 + ".x", now=1000) is False
 
 
 def test_relay_websocket_roundtrip_and_ui_bus(tmp_path) -> None:

@@ -226,3 +226,33 @@ async def test_concurrent_finalize_and_duration_webhook_bill_once(
     )
 
     assert await finops.get_daily_seconds_used(caller_id) == 100
+
+
+async def test_duration_billing_rolls_back_when_finops_write_fails(
+    sqlite_db: Database,
+    monkeypatch,
+) -> None:
+    finops = SQLiteFinOpsRepo(sqlite_db)
+    memory = SQLiteMemoryRepo(sqlite_db)
+    sessions = SQLiteSessionRepo(sqlite_db, finops_repo=finops, memory_repo=memory)
+
+    caller_id = "browser-rollback"
+    await sessions.create_session(
+        call_sid="CA-ROLLBACK",
+        caller_id=caller_id,
+        chapter_id="the_broker",
+        client_type="browser_sdk",
+        difficulty="MEDIUM",
+        session_intel_sentence="The red ledger is buried under Pier Nine at midnight.",
+    )
+
+    async def boom(cid: str, seconds: int) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(finops, "_add_daily_seconds_tx", boom)
+    with pytest.raises(RuntimeError, match="disk full"):
+        await sessions.record_call_duration("CA-ROLLBACK", 120)
+
+    row = await sessions.get_session("CA-ROLLBACK")
+    assert row is not None and row.duration_sec == 0
+    assert await finops.get_daily_seconds_used(caller_id) == 0

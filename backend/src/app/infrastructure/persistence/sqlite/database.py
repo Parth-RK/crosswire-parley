@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Self
 
@@ -112,7 +113,19 @@ class Database:
             return list(await cursor.fetchall())
 
     async def commit(self) -> None:
-        await self.connection.commit()
+        async with self._lock:
+            await self.connection.commit()
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        """Serialize multi-statement writes and roll back on error/cancel."""
+        async with self._lock:
+            try:
+                yield
+            except BaseException:
+                await self.connection.rollback()
+                raise
+            await self.connection.commit()
 
     async def __aenter__(self) -> Self:
         return await self.connect()

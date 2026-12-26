@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -228,7 +227,6 @@ class SQLiteSessionRepo:
         self._db = db
         self._finops = finops_repo or SQLiteFinOpsRepo(db)
         self._memory = memory_repo or SQLiteMemoryRepo(db)
-        self._duration_lock = asyncio.Lock()
 
     @staticmethod
     def _row_to_record(row: Any) -> CallSessionRecord:
@@ -335,7 +333,7 @@ class SQLiteSessionRepo:
     async def record_call_duration(self, call_sid: str, duration_sec: int) -> int:
         if duration_sec < 0:
             raise ValueError("duration_sec must be non-negative")
-        async with self._duration_lock:
+        async with self._db.transaction():
             session = await self.get_session(call_sid)
             if session is None:
                 return 0
@@ -350,7 +348,6 @@ class SQLiteSessionRepo:
                 (final_duration, call_sid),
             )
             await self._finops._add_daily_seconds_tx(session.caller_id, delta)
-            await self._db.commit()
             return delta
 
     async def finalize_session(
@@ -368,7 +365,7 @@ class SQLiteSessionRepo:
             if isinstance(final_state, str)
             else json.dumps(final_state or {})
         )
-        async with self._duration_lock:
+        async with self._db.transaction():
             existing = await self.get_session(call_sid)
             previous_duration = existing.duration_sec if existing else 0
             final_duration = max(previous_duration, int(duration_sec))
@@ -397,7 +394,6 @@ class SQLiteSessionRepo:
             delta = final_duration - previous_duration
             if existing is not None and delta > 0:
                 await self._finops._add_daily_seconds_tx(existing.caller_id, delta)
-            await self._db.commit()
 
 
 class SQLiteFlagRepo:

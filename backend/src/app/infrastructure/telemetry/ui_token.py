@@ -43,7 +43,7 @@ class UITokenSigner:
         if not caller_id or not token or "." not in token:
             return False
         exp_raw, sig = token.split(".", 1)
-        if not (exp_raw.isascii() and exp_raw.isdigit()) or not sig:
+        if not (exp_raw.isascii() and exp_raw.isdigit() and len(exp_raw) <= 12) or not sig:
             return False
         expires_at = int(exp_raw)
         current = int(time.time()) if now is None else now
