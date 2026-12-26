@@ -13,7 +13,7 @@ You are calling an adversarial, stateful NPC—not a helpful assistant. The engi
 2. **Direct US PSTN Dial-In:**
    - Call the configured Twilio US `+1` number directly from any phone.
    - PSTN dial-ins default to `MEDIUM` difficulty (capped at `PSTN_MAX_DURATION_SEC`, default `240s`).
-3. **Local CLI Simulator (`$0.00`, no Twilio required):**
+3. **Local CLI Simulator (no Twilio required):**
    - Run `python -m app.interfaces.cli.harness --chapter the_broker --difficulty HELL` (add `--offline` if you have no LLM API key).
 
 ---

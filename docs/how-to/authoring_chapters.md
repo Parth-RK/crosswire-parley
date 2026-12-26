@@ -18,7 +18,7 @@ cd backend
 python -c "from app.infrastructure.chapters.json_catalog import JsonChapterCatalog; c = JsonChapterCatalog(); print([x.chapter_id for x in c.list_all()])"
 ```
 
-5. Playtest at `$0.00` in the CLI:
+5. Playtest locally in the CLI:
 
 ```bash
 python -m app.interfaces.cli.harness --chapter <your_slug> --difficulty MEDIUM --offline

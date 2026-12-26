@@ -9,7 +9,7 @@
 | `/token` | `GET` | IP Sliding Window (`TOKEN_RATE_LIMIT_PER_HOUR`) | `interfaces/http/token.py` | Mints short-lived (`1800s`) Twilio `AccessToken` + `VoiceGrant`. |
 | `/twiml`, `/voice` | `POST` | `X-Twilio-Signature` (prod) + `FinOpsGuard` | `interfaces/http/twiml.py` | Renders chapter-driven `<ConversationRelay>` TwiML or blocked `<Say><Hangup/></Response>`. |
 | `/twilio/call-status` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/twiml.py` | Records uncounted call duration delta and removes session from `SessionRegistry`. |
-| `/twilio/usage-trigger` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/finops.py` | Logs soft alert at `>= $10.00` and flips persistent SQLite kill switch at `>= $18.00`. |
+| `/twilio/usage-trigger` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/finops.py` | Logs soft alert above `USAGE_ALERT_USD` and flips persistent SQLite kill switch above `USAGE_KILL_SWITCH_USD`. |
 | `/api/verify-intel` | `POST` | Public | `interfaces/http/verify.py` | Verifies heard artifact via `rapidfuzz` (`>= 85%`) and returns `PsychologicalDossier`. |
 | `/ws/relay` | `WS` | `X-Twilio-Signature` (prod) | `interfaces/ws/relay_ws.py` | Twilio ConversationRelay frame loop (`setup`, `prompt`, `interrupt`, `dtmf`, `error`). |
 | `/ws/ui/{caller_id}` | `WS` | Read-only push | `interfaces/ws/ui_ws.py` | Streams `STATE_UPDATE` and `SESSION_ENDED` JSON events to the React UI. |

@@ -43,7 +43,7 @@ The Voice NPC Engine implements **Clean Architecture (Hexagonal / Ports & Adapte
    - Thin delivery controllers with **zero business logic**:
      - `http/`: FastAPI routers pulling wired dependencies from `app.state.container` via `Depends()`.
      - `ws/`: `relay_ws.py` (`/ws/relay`), `ui_ws.py` (`/ws/ui/{caller_id}`), and `UIHub` (`ui_bus.py`).
-     - `cli/`: `$0.00` interactive & adversarial simulator (`harness.py`, `adversarial.py`) reusing the exact same `TurnOrchestrator` with `TerminalRelaySink`.
+     - `cli/`: local interactive & adversarial simulator (`harness.py`, `adversarial.py`) reusing the exact same `TurnOrchestrator` with `TerminalRelaySink`.
 5. **`bootstrap/` (`backend/src/app/bootstrap/`):**
    - `config.py`: Typed `Settings` (`pydantic-settings`) reading `.env` / environment variables.
    - `container.py`: `AppContainer.create(settings)` is the **single Composition Root** that opens SQLite, loads chapters, instantiates adapters, and wires services once per runtime lifespan.

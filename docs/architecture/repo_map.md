@@ -3,9 +3,9 @@
 ## 1. Complete Directory Tree
 
 ```text
-voice-npc-engine/
+crosswire-parley/
 ├── LICENSE                               # MIT License
-├── README.md                             # Project overview, 10-sec Judge Guide, Docker quickstart
+├── README.md                             # Project overview, verification guide, Docker quickstart
 ├── Dockerfile                            # Multi-stage: Node 20 (Vite build) -> Python 3.11-slim (FastAPI)
 ├── docker-compose.yml                    # Local/prod Compose with persistent /data SQLite volume
 ├── .dockerignore                         # Keeps Docker build context small and secret-free
@@ -25,6 +25,7 @@ voice-npc-engine/
 │   │   └── runtime_and_data.md           # WS protocol, barge-in, timers, SQLite DDL, endpoints
 │   ├── how-to/                           # Guides for players, authors, devs & operators
 │   │   ├── README.md
+│   │   ├── configuration.md              # Local vs online services, compulsory vs optional matrix
 │   │   ├── playing_and_strategy.md       # How to play, tactics & counters, decrypt payoff
 │   │   ├── local_development.md          # Setup, Tier-1 pytest, mypy, CLI simulator
 │   │   ├── authoring_chapters.md         # ChapterProfile schema & authoring Chapter 2+
@@ -135,7 +136,7 @@ voice-npc-engine/
 │   │               ├── harness.py        # Interactive CLI simulator + TerminalRelaySink
 │   │               └── adversarial.py    # 5 automated red-team caller scripts + OfflineLLMGateway
 │   │
-│   └── tests/                            # Mirrors source layers (Tier 1 = $0.00 Twilio spend)
+│   └── tests/                            # Mirrors source layers (Tier 1 = fully offline, no live Twilio/LLM)
 │       ├── __init__.py
 │       ├── conftest.py                   # Shared fixtures: broker_profile, in-memory fakes, sqlite_db
 │       ├── unit/

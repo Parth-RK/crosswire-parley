@@ -2,12 +2,12 @@
 
 ## 1. Locked Stack & Architectural Invariants
 
-This blueprint inherits all hard constraints from Phases 1–3 (`$25.00` zero-recharge cap, inbound-only US PSTN + Browser Voice JS SDK, `$10`/`$18` Usage Triggers, 4-tier Broker psychological state machine, `<800ms` TTFB over ConversationRelay) and locks the Phase 4 implementation stack:
+This blueprint inherits all architectural invariants from Phases 1–3 (inbound-only US PSTN + Browser Voice JS SDK, configurable Usage Trigger circuit-breakers, 4-tier Broker psychological state machine, `<800ms` TTFB over ConversationRelay) and locks the Phase 4 implementation stack:
 
 * **Backend Runtime:** Python 3.11+ / FastAPI / Uvicorn (single-instance async server, zero-Redis topology).
 * **LLM Abstraction:** **LiteLLM (`litellm.acompletion`)** enabling zero-code hot-swapping across Gemini, OpenAI, Anthropic, DeepSeek, or local Ollama via `FAST_MODEL` and `EVAL_MODEL`.
-* **Persistence:** **SQLite (`aiosqlite`)** in `WAL` mode mounted on a persistent volume (`$0` state infrastructure).
-* **Tool-Calling Scope:** **`send_sms` is dropped** (eliminates US A2P 10DLC fees and approval delays). **`hangup`** (uninterruptible closing `text` + `end` frame) and **`mutate_ui`** (WebSocket state-diff broadcast) execute deterministically from the Python state engine rather than LLM function calling.
+* **Persistence:** **SQLite (`aiosqlite`)** in `WAL` mode mounted on a persistent volume (zero external database overhead).
+* **Tool-Calling Scope:** **`send_sms` is dropped** to eliminate carrier A2P 10DLC approval overhead and keep interactions purely voice-first. **`hangup`** (uninterruptible closing `text` + `end` frame) and **`mutate_ui`** (WebSocket state-diff broadcast) execute deterministically from the Python state engine rather than LLM function calling.
 * **Companion Web UI:** **React + Vite + TypeScript + Tailwind CSS** with `@twilio/voice-sdk`, compiled in a multi-stage **`Dockerfile`** and served as static assets by FastAPI (single container, zero CORS overhead).
 
 ---
@@ -17,13 +17,13 @@ This blueprint inherits all hard constraints from Phases 1–3 (`$25.00` zero-re
 ```mermaid
 flowchart LR
     subgraph Client["Caller / Judge Edge"]
-        PSTN["US PSTN Phone<br/>($0.0785/min)"]
-        UI["React + Vite SPA<br/>(Twilio Voice JS SDK<br/>$0.0740/min)"]
+        PSTN["US PSTN Phone<br/>(Inbound Voice)"]
+        UI["React + Vite SPA<br/>(Twilio Voice JS SDK)"]
     end
 
     subgraph Twilio["Twilio Cloud Edge"]
         CR["ConversationRelay<br/>Deepgram nova-3-general<br/>ElevenLabs v4 (multi)"]
-        UT["Usage Triggers<br/>($10 Alert / $18 Kill)"]
+        UT["Usage Triggers<br/>(Alert & Kill Switch)"]
     end
 
     subgraph Container["Single Docker Container (FastAPI + Static SPA)"]
@@ -76,7 +76,7 @@ the-broker/
 │   └── 04_sdd_architecture.md
 ├── backend/
 │   ├── pyproject.toml              # Dependencies (fastapi, uvicorn, litellm, aiosqlite, twilio, rapidfuzz)
-│   ├── cli_harness.py              # Milestone 1: Zero-cost local CLI simulator & adversarial runner
+│   ├── cli_harness.py              # Milestone 1: Offline local CLI simulator & adversarial runner
 │   └── app/
 │       ├── main.py                 # FastAPI app, lifespan (SQLite init), static SPA mount
 │       ├── config.py               # Pydantic Settings loaded from .env
@@ -100,7 +100,7 @@ the-broker/
 │           ├── twiml.py            # POST /twiml, POST /twilio/call-status
 │           ├── token.py            # GET /token (Voice JS SDK AccessToken)
 │           ├── verify.py           # POST /api/verify-intel (fuzzy check + Dossier payload)
-│           ├── finops.py           # POST /twilio/usage-trigger ($10 alert / $18 kill-switch)
+│           ├── finops.py           # POST /twilio/usage-trigger (alert & persistent kill-switch)
 │           └── ui_ws.py            # WS /ws/ui/{caller_id}
 └── frontend/
     ├── package.json                # react, vite, tailwindcss, @twilio/voice-sdk, lucide-react
@@ -325,7 +325,7 @@ USAGE_KILL_SWITCH_USD=18.00
 
 Strict atomic build order. Do not advance to the next milestone until every verification gate passes.
 
-### Milestone 1: Zero-Cost Core Engine & CLI Harness (`$0.00` Twilio Spend)
+### Milestone 1: Offline Core Engine & CLI Harness
 * [ ] **M1.1:** Initialize `backend/` with `pyproject.toml`, `config.py`, and `db/schema.sql` (`aiosqlite` WAL bootstrap + repository CRUD).
 * [ ] **M1.2:** Implement `engine/models.py`, `engine/psych_engine.py` (exact Phase 2 math + tactic priority tree), `engine/intel_pool.py` (20+ sentences + `rapidfuzz` `>= 85%`), and `engine/sanitizer.py` (exact Phase 3 regex pipeline + 25-word cap).
 * [ ] **M1.3:** Implement `llm/client.py` (LiteLLM Fast streaming + Slow JSON evaluator) and `engine/prompts.py`.
@@ -333,7 +333,7 @@ Strict atomic build order. Do not advance to the next milestone until every veri
 * [ ] **Gate M1:** Verify `WON`, `LOST_SUSPICION`, `LOST_PATIENCE`, `COMMITMENT_TRAP`, and returning-caller memory persistence locally via CLI + `pytest`.
 
 ### Milestone 2: FastAPI Server, ConversationRelay & FinOps Guardrails
-* [ ] **M2.1:** Implement `security.py` (`X-Twilio-Signature` for HTTP + WebSocket) and `routes/finops.py` (`POST /twilio/usage-trigger` `$10`/`$18` kill-switch).
+* [ ] **M2.1:** Implement `security.py` (`X-Twilio-Signature` for HTTP + WebSocket) and `routes/finops.py` (`POST /twilio/usage-trigger` circuit-breaker).
 * [ ] **M2.2:** Implement `routes/twiml.py` (`POST /twiml` with 4-voice selection + daily cap check, `POST /twilio/call-status`) and `routes/token.py` (`GET /token`).
 * [ ] **M2.3:** Implement `relay/session.py` (`SessionRegistry`, `TurnContext`, `AuctionTimer`) and `relay/handler.py` (`/ws/relay` event loop, 5-step barge-in history truncation, non-interruptible terminal `hangup()`).
 * [ ] **M2.4:** Implement `routes/ui_ws.py` (`/ws/ui/{caller_id}`) and `routes/verify.py` (`POST /api/verify-intel`).
@@ -343,4 +343,4 @@ Strict atomic build order. Do not advance to the next milestone until every veri
 * [ ] **M3.1:** Scaffold `frontend/` (React + Vite + TypeScript + Tailwind) with `useTwilioVoice.ts` (`@twilio/voice-sdk`) and `useBrokerSocket.ts`.
 * [ ] **M3.2:** Build `DifficultySelector`, `PsychMeters`, `AuctionTimer`, `DecryptTerminal`, and `DossierModal` (CRT green-flash takeover + vulnerability report).
 * [ ] **M3.3:** Build and run the multi-stage `Dockerfile` locally (`docker compose up --build`); verify FastAPI serves the compiled React SPA at `/` with zero CORS errors and persistent `/data/broker.db`.
-* [ ] **M3.4:** Deploy container to a US-East host (`us-east-1` / Virginia region for `~35ms` Twilio POP hop), configure Twilio Webhook URLs + `$10`/`$18` Usage Triggers, and proceed to Phase 5 (`docs/05_test_and_hardening.md`).
+* [ ] **M3.4:** Deploy container to a US-East host (`us-east-1` / Virginia region for `~35ms` Twilio POP hop), configure Twilio Webhook URLs + Usage Triggers, and proceed to Phase 5 (`docs/specs/05_test_and_hardening.md`).

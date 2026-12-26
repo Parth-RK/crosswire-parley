@@ -1,6 +1,6 @@
 # Psychological Mechanics & State Machine ("The Broker")
 
-> **FinOps Guardrail (from `docs/01_twilio_economics.md`):** Under the $25.00 zero-recharge budget (~290 live ConversationRelay minutes total), a full 7-minute `HELL` call costs **$0.52 (Browser SDK)** to **$0.55 (US PSTN)**. Phase 4 must enforce a **per-caller daily cap** (e.g., max 10 total minutes/day per caller ID/IP) so callers cannot camp `HELL` mode and drain the judging balance.
+> **Guardrail (from `docs/specs/01_twilio_economics.md`):** Long `HELL` encounters must still respect `MAX_DAILY_SECONDS_PER_CALLER` (default `600s` per caller ID/IP across chapters) so repeated sessions cannot monopolize capacity or abuse public endpoints.
 
 ---
 

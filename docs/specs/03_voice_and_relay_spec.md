@@ -2,10 +2,10 @@
 
 ## 1. Voice UX, Multi-Accent Roster & Multilingual Architecture
 
-### 1.1 Provider Lock (Cost & Multilingual Constraint)
-Twilio ConversationRelay's automatic language detection (`language="multi"`) **only works when paired with `transcriptionProvider="Deepgram"` and `ttsProvider="ElevenLabs"`**—any other provider combination throws a session error. Both are bundled inside ConversationRelay's flat `$0.0700/min` rate, preserving the `$25.00` zero-recharge budget defined in `docs/01_twilio_economics.md`.
+### 1.1 Provider Pairing (Multilingual Constraint)
+Twilio ConversationRelay's automatic language detection (`language="multi"`) **only works when paired with `transcriptionProvider="Deepgram"` and `ttsProvider="ElevenLabs"`**—any other provider combination throws a session error.
 
-* **Disabled Add-Ons (FinOps Guardrail):** Call Recording, Answering Machine Detection (AMD), Voice Insights Advanced, and Twilio Conversation Memory remain strictly disabled.
+* **Disabled Add-Ons (Clean Media Path):** Call Recording, Answering Machine Detection (AMD), Voice Insights Advanced, and Twilio Conversation Memory remain disabled; all caller state lives in local SQLite WAL.
 * **ElevenLabs v4 Formatting Rule:** ElevenLabs `v3`/`v4` models do **not** support SSML tags (sending `<break>` or `<prosody>` causes literal readout or errors). Pacing and tension are controlled exclusively through punctuation (`...`, `—`), short sentence cadence (under 25 words per turn), and the `VOICE_ID-MODEL-SPEED_STABILITY_SIMILARITY` string.
 
 ### 1.2 Difficulty-Mapped ElevenLabs Character Voices

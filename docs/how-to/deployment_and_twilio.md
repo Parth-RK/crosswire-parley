@@ -13,7 +13,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-- **Persistent State:** [`docker-compose.yml`](../../docker-compose.yml) mounts the `broker-data` volume at `/data` and sets `SQLITE_PATH=/data/broker.db`, preserving `caller_finops`, `caller_chapter_memory`, `call_sessions`, and the `$18` `kill_switch_active` flag across container restarts.
+- **Persistent State:** [`docker-compose.yml`](../../docker-compose.yml) mounts the `broker-data` volume at `/data` and sets `SQLITE_PATH=/data/broker.db`, preserving `caller_finops`, `caller_chapter_memory`, `call_sessions`, and the `kill_switch_active` circuit-breaker flag across container restarts.
 - **Healthcheck:** `GET /health` returns `{"status": "ok", "kill_switch": false, "active_calls": 0, "chapters": ["the_broker"]}`.
 - **WebSocket Keepalive:** The container starts Uvicorn with `--ws-ping-interval 20 --ws-ping-timeout 20`.
 
@@ -40,14 +40,14 @@ When `ENVIRONMENT=production`:
 
 1. **Phone Number (US Inbound PSTN):**
    - Configure **A Call Comes In** webhook → `POST https://<PUBLIC_HOST>/twiml`.
-   - Disable Call Recording, AMD, and Voice Insights Advanced to stay within the `$0.0785/min` rate.
+   - Keep Call Recording, AMD, and Voice Insights Advanced disabled so calls remain fast and free of unnecessary media processing overhead.
 2. **TwiML App (Browser Voice JS SDK):**
    - Create a TwiML App with **Voice Request URL** → `POST https://<PUBLIC_HOST>/twiml`.
    - Set `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, and `TWILIO_TWIML_APP_SID` in `.env` so `GET /token` can mint `VoiceGrant` JWTs.
-3. **FinOps Usage Triggers (`$10` Alert / `$18` Kill Switch):**
-   - Create two Twilio Usage Triggers watching total account usage (`AllTime` or current billing cycle) pointing to `POST https://<PUBLIC_HOST>/twilio/usage-trigger`:
-     - Soft alert trigger at `$10.00` (`USAGE_ALERT_USD=10.00`) — logs `WARNING`.
-     - Hard kill switch at `$18.00` (`USAGE_KILL_SWITCH_USD=18.00`) — sets `kill_switch_active = 'true'` in SQLite so all subsequent `/twiml` calls return `<Say>Line burned...</Say><Hangup/>`.
+3. **FinOps Usage Triggers (Soft Alert & Hard Kill Switch):**
+   - Create two Twilio Usage Triggers watching account usage pointing to `POST https://<PUBLIC_HOST>/twilio/usage-trigger`:
+     - Soft alert trigger (`USAGE_ALERT_USD`) — logs a `WARNING` event.
+     - Hard kill switch (`USAGE_KILL_SWITCH_USD`) — flips `kill_switch_active = 'true'` in SQLite so all subsequent `/twiml` calls return `<Say>Line burned...</Say><Hangup/>`.
 
 ---
 

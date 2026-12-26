@@ -1,6 +1,6 @@
 # Local Development & Testing
 
-Everything in Tier 1 runs locally at **`$0.00` Twilio spend**—and `--offline` mode runs at **`$0.00` LLM spend** as well.
+Everything in Tier 1 runs completely locally with no external Twilio dependencies—and `--offline` mode runs without external LLM API calls as well. See [Configuring Local & Online Services](configuration.md) for local Ollama setup vs cloud service wiring.
 
 ---
 
@@ -91,11 +91,11 @@ ruff check src tests
 - **Layer Purity (`tests/unit/domain/test_psych_engine.py`):** AST scan asserting `domain/` and `application/` never import `fastapi`, `starlette`, `twilio`, `litellm`, or `aiosqlite`.
 - **State Math & Tactic Tree (`tests/unit/domain/`):** Multipliers, passive decay, `[0.0, 1.0]` clamping, contradiction traps, non-repetition, terminal priority order, streaming sanitizer, and `rapidfuzz` `>= 85%` verification.
 - **Orchestration (`tests/unit/application/`):** Mid-stream barge-in history truncation, stale Slow-evaluator guard (`eval_turn < turn_count - 1`), `AuctionTimer` / `IdleSilenceWatcher`, and cross-chapter FinOps caps.
-- **Adapters & Transport (`tests/integration/`):** SQLite WAL pragmas, UTC daily reset, chapter memory isolation, persistent `$18` kill switch, `X-Twilio-Signature` HTTP `403` / WS `1008` rejection, and `/ws/relay` ↔ `/ws/ui/{caller_id}` roundtrips.
+- **Adapters & Transport (`tests/integration/`):** SQLite WAL pragmas, UTC daily reset, chapter memory isolation, persistent kill-switch flag, `X-Twilio-Signature` HTTP `403` / WS `1008` rejection, and `/ws/relay` ↔ `/ws/ui/{caller_id}` roundtrips.
 
 ---
 
-## 5. Local CLI Simulator & Red-Team Harness (`$0.00` Twilio)
+## 5. Local CLI Simulator & Red-Team Harness (Offline / Local)
 
 The CLI harness reuses the exact same `AppContainer` and `TurnOrchestrator` as `/ws/relay`, swapping only `WebSocketRelaySink` for `TerminalRelaySink`.
 
