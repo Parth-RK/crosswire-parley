@@ -384,12 +384,6 @@ class TurnOrchestrator:
                 "Slow-path evaluator failed for %s", session.call_sid
             )
             evaluation = failed_evaluation()
-        if evaluation.evaluation_failed:
-            await self.broadcast_transcript(
-                session,
-                role="system",
-                text="[EVALUATOR UNAVAILABLE — TURN NOT SCORED]",
-            )
         await self.apply_evaluation(session, eval_turn, evaluation)
 
     async def apply_evaluation(
@@ -397,9 +391,11 @@ class TurnOrchestrator:
     ) -> None:
         """Apply deterministic math under state_lock, guarding against stale turns."""
         released = False
+        stale = False
         async with session.state_lock:
             state = session.state
             if eval_turn < state.turn_count - 1:
+                stale = True
                 merged = merge_memory_flags(
                     state.memory_flags, evaluation.new_memory_flags
                 )
@@ -414,6 +410,12 @@ class TurnOrchestrator:
                 session.state = apply_turn(state, evaluation, session.chapter)
             released = session.state.intel_released
 
+        if not stale and evaluation.evaluation_failed:
+            await self.broadcast_transcript(
+                session,
+                role="system",
+                text="[EVALUATOR UNAVAILABLE — TURN NOT SCORED]",
+            )
         if released:
             await self.session_repo.set_intel_released(session.call_sid, True)
         await self.broadcast_state(session)

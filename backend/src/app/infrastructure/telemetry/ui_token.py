@@ -43,11 +43,11 @@ class UITokenSigner:
         if not caller_id or not token or "." not in token:
             return False
         exp_raw, sig = token.split(".", 1)
-        if not exp_raw.isdigit() or not sig:
+        if not (exp_raw.isascii() and exp_raw.isdigit()) or not sig:
             return False
         expires_at = int(exp_raw)
         current = int(time.time()) if now is None else now
         if expires_at < current:
             return False
         expected = _sign(self._secret, caller_id, expires_at)
-        return hmac.compare_digest(sig, expected)
+        return hmac.compare_digest(sig.encode(), expected.encode())

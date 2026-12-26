@@ -160,12 +160,13 @@ def test_litellm_json_extraction_and_validation() -> None:
     valid = (
         '{"caller_intent": "STRONG_LEVERAGE", "caller_tone": "CONFIDENT", '
         '"contradiction_detected": false, "contradiction_detail": null, '
-        '"new_memory_flags": ["claimed_budget_50k"]}'
+        '"new_memory_flags": ["claimed_budget_50k"], "evaluation_failed": true}'
     )
     assert extract_json_object(f"```json\n{valid}\n```")["caller_intent"] == "STRONG_LEVERAGE"
     parsed = parse_evaluator_output(valid)
     assert parsed.caller_intent is CallerIntent.STRONG_LEVERAGE
     assert parsed.caller_tone is CallerTone.CONFIDENT
+    assert parsed.evaluation_failed is False
     with pytest.raises(EvaluatorParseError):
         extract_json_object("not json")
 

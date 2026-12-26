@@ -32,10 +32,11 @@ async def token(
     ui_signer: Annotated[UITokenSigner, Depends(get_ui_token_signer)],
 ) -> dict[str, str | int]:
     """Mint a short-lived VoiceGrant JWT and UI WebSocket token for the Browser SDK."""
-    if caller_id.startswith("+"):
+    caller_id = caller_id.strip()
+    if not caller_id or caller_id.startswith("+"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Phone-number caller IDs cannot request browser tokens",
+            detail="Phone-number or blank caller IDs cannot request browser tokens",
         )
 
     client_ip = request.client.host if request.client else "unknown"

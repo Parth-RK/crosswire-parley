@@ -61,6 +61,15 @@ def test_ui_websocket_rejects_missing_and_mismatched_tokens(tmp_path) -> None:
             pass
         assert mismatch_exc.value.code == 1008
 
+        signer = app.state.container.ui_token_signer
+        valid_tok, exp = signer.issue("browser-ws", now=1000)
+        assert signer.verify("browser-ws", valid_tok, now=1000) is True
+        assert signer.verify("browser-ws", valid_tok, now=exp + 1) is False
+        assert signer.verify("browser-ws", f"{exp}.tampered", now=1000) is False
+        assert signer.verify("browser-ws", "nodot", now=1000) is False
+        assert signer.verify("browser-ws", "².x", now=1000) is False
+        assert signer.verify("browser-ws", "9999999999.é", now=1000) is False
+
 
 def test_relay_websocket_roundtrip_and_ui_bus(tmp_path) -> None:
     app = create_app(

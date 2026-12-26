@@ -49,7 +49,9 @@ def extract_json_object(content: str) -> dict[str, Any]:
 def parse_evaluator_output(content: str) -> EvaluatorOutput:
     """Validate model JSON against the locked evaluator schema."""
     try:
-        return EvaluatorOutput.model_validate(extract_json_object(content))
+        payload = extract_json_object(content)
+        payload.pop("evaluation_failed", None)
+        return EvaluatorOutput.model_validate(payload)
     except EvaluatorParseError:
         raise
     except Exception as exc:

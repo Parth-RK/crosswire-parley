@@ -83,11 +83,13 @@ class SQLiteFinOpsRepo:
     async def get_daily_seconds_used(self, caller_id: str) -> int:
         return await self._ensure_today(caller_id)
 
-    async def add_daily_seconds(self, caller_id: str, seconds: int) -> int:
-        if seconds < 0:
-            raise ValueError("seconds must be non-negative")
-        await self._ensure_today(caller_id)
+    async def _add_daily_seconds_tx(self, caller_id: str, seconds: int) -> None:
+        """Update caller_finops inside the caller's open SQLite transaction."""
         today = utc_today()
+        await self._db.execute(
+            "INSERT OR IGNORE INTO caller_finops (caller_id, last_call_date) VALUES (?, ?)",
+            (caller_id, today),
+        )
         await self._db.execute(
             """
             UPDATE caller_finops
@@ -101,6 +103,11 @@ class SQLiteFinOpsRepo:
             """,
             (today, int(seconds), int(seconds), today, caller_id),
         )
+
+    async def add_daily_seconds(self, caller_id: str, seconds: int) -> int:
+        if seconds < 0:
+            raise ValueError("seconds must be non-negative")
+        await self._add_daily_seconds_tx(caller_id, seconds)
         await self._db.commit()
         row = await self._db.fetchone(
             "SELECT daily_seconds_used FROM caller_finops WHERE caller_id = ?",
@@ -342,8 +349,8 @@ class SQLiteSessionRepo:
                 "UPDATE call_sessions SET duration_sec = ? WHERE call_sid = ?",
                 (final_duration, call_sid),
             )
+            await self._finops._add_daily_seconds_tx(session.caller_id, delta)
             await self._db.commit()
-            await self._finops.add_daily_seconds(session.caller_id, delta)
             return delta
 
     async def finalize_session(
@@ -386,11 +393,11 @@ class SQLiteSessionRepo:
                     call_sid,
                 ),
             )
-            await self._db.commit()
 
             delta = final_duration - previous_duration
             if existing is not None and delta > 0:
-                await self._finops.add_daily_seconds(existing.caller_id, delta)
+                await self._finops._add_daily_seconds_tx(existing.caller_id, delta)
+            await self._db.commit()
 
 
 class SQLiteFlagRepo:

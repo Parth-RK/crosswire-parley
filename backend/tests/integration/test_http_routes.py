@@ -212,6 +212,10 @@ async def test_token_returns_voice_grant_and_rate_limits(tmp_path) -> None:
     async with running_app(settings) as (_, pstn_client):
         blocked = await pstn_client.get("/token", params={"caller_id": "+14155550199"})
         assert blocked.status_code == 400
+        padded = await pstn_client.get("/token", params={"caller_id": " +14155550199"})
+        assert padded.status_code == 400
+        blank = await pstn_client.get("/token", params={"caller_id": "   "})
+        assert blank.status_code == 400
 
 
 async def test_verify_intel_endpoint_roundtrip(dev_app) -> None:
