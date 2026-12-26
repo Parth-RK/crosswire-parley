@@ -2,7 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { Shield, Skull, Sparkles, Target } from "lucide-react";
 
 import { DIFFICULTY_ORDER } from "../../hooks/useChapters";
-import { formatDuration } from "../../services/format";
+import { formatDuration, percent } from "../../services/format";
 import type { Difficulty, DifficultyMetadata } from "../../types/broker";
 
 const ICONS: Record<Difficulty, LucideIcon> = {
@@ -109,6 +109,20 @@ export function DifficultySelector({
             </div>
             <div className="mt-1 truncate font-mono text-[10px] text-noir-500">
               {meta.tagline}
+            </div>
+            <div className="mt-2.5 grid grid-cols-2 gap-x-2 gap-y-0.5 border-t border-noir-700/80 pt-2 font-mono text-[10px] tabular-nums text-noir-400">
+              <span>
+                CMP <span className="text-crt">{percent(meta.compliance)}%</span>
+              </span>
+              <span>
+                WIN <span className="text-crt">{percent(meta.win_threshold)}%</span>
+              </span>
+              <span>
+                SUS <span className="text-orange-300">{percent(meta.suspicion)}%</span>
+              </span>
+              <span>
+                PAT <span className="text-gold">{percent(meta.patience)}%</span>
+              </span>
             </div>
             {selected && (
               <span

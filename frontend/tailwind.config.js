@@ -12,9 +12,9 @@ export default {
           700: "#18242a",
           600: "#24343c",
           500: "#3b525d",
-          400: "#688a7d",
-          300: "#8fada1",
-          200: "#b8cec5",
+          400: "#7ea194",
+          300: "#9ab7ab",
+          200: "#c2d6ce",
           100: "#dbe8e2",
           50: "#f1f7f4",
         },
@@ -28,6 +28,13 @@ export default {
           dim: "#d93b3b",
         },
         gold: "#e8c46a",
+      },
+      // Keep dark border/surface tokens above while lifting dim text tokens to WCAG AA (>= 4.5:1 on noir-800..950).
+      textColor: {
+        noir: {
+          600: "#688a7d",
+          500: "#78988c",
+        },
       },
       fontFamily: {
         mono: [

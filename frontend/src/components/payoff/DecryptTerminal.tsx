@@ -139,7 +139,7 @@ export function DecryptTerminal({
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="type the exact sentence you heard..."
-                className="min-w-0 flex-1 bg-transparent font-mono text-sm text-crt placeholder:text-crt/25 focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent font-mono text-sm text-crt placeholder:text-crt/60 focus:outline-none"
               />
             </div>
             <div className="flex items-center justify-between gap-3">

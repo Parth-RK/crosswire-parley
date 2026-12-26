@@ -21,7 +21,7 @@ export function MemoryFlagsList({
           </span>
         </div>
         {liesDetected > 0 && (
-          <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-alert">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-alert">
             contradiction logged
           </span>
         )}

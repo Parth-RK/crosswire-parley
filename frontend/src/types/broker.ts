@@ -16,7 +16,16 @@ export interface TranscriptEntry {
   role: TranscriptRole;
   text: string;
   tactic: string;
+  timestamp: number;
 }
+
+export type CallPhase =
+  | "standby"
+  | "connecting"
+  | "live"
+  | "evaluating"
+  | "idle-warning"
+  | "ended";
 
 export interface StateDelta {
   compliance: number;

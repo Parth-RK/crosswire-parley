@@ -17,6 +17,8 @@ export interface BrokerSocket {
   status: SocketStatus;
   authError: string | null;
   reconnectCount: number;
+  isEvaluating: boolean;
+  lastActivityAt: number | null;
 }
 
 interface RawTranscriptFrame {
@@ -40,6 +42,8 @@ export function useBrokerSocket(
   const [status, setStatus] = useState<SocketStatus>("standby");
   const [authError, setAuthError] = useState<string | null>(null);
   const [reconnectCount, setReconnectCount] = useState(0);
+  const [isEvaluating, setIsEvaluating] = useState(false);
+  const [lastActivityAt, setLastActivityAt] = useState<number | null>(null);
 
   const socketRef = useRef<WebSocket | null>(null);
   const retryRef = useRef<number | null>(null);
@@ -47,11 +51,17 @@ export function useBrokerSocket(
   const closedByUsRef = useRef(false);
   const lastCallSidRef = useRef<string | null>(null);
   const entryCounterRef = useRef(0);
+  const latestTurnRef = useRef(0);
+  const evalBaselineTurnRef = useRef<number | null>(null);
 
   useEffect(() => {
     lastCallSidRef.current = null;
+    latestTurnRef.current = 0;
+    evalBaselineTurnRef.current = null;
     setState(null);
     setTranscript([]);
+    setIsEvaluating(false);
+    setLastActivityAt(null);
   }, [callerId]);
 
   const connect = useCallback(() => {
@@ -87,17 +97,42 @@ export function useBrokerSocket(
             lastCallSidRef.current !== payload.call_sid
           ) {
             setTranscript([]);
+            evalBaselineTurnRef.current = null;
+            setIsEvaluating(false);
+            setLastActivityAt(null);
           }
           lastCallSidRef.current = payload.call_sid;
+          latestTurnRef.current = payload.turn_count;
+          if (
+            payload.event === "SESSION_ENDED" ||
+            payload.evaluation_failed ||
+            (evalBaselineTurnRef.current !== null &&
+              payload.turn_count > evalBaselineTurnRef.current)
+          ) {
+            evalBaselineTurnRef.current = null;
+            setIsEvaluating(false);
+          }
           setState(payload);
         } else if (payload.event === "TRANSCRIPT" && payload.text) {
+          const now = Date.now();
+          const role = payload.role ?? "system";
           entryCounterRef.current += 1;
           const entry: TranscriptEntry = {
-            id: `${Date.now()}-${entryCounterRef.current}`,
-            role: payload.role ?? "system",
+            id: `${now}-${entryCounterRef.current}`,
+            role,
             text: payload.text,
             tactic: payload.tactic ?? "",
+            timestamp: now,
           };
+          if (role === "caller") {
+            evalBaselineTurnRef.current = latestTurnRef.current;
+            setIsEvaluating(true);
+            setLastActivityAt(now);
+          } else if (role === "npc") {
+            evalBaselineTurnRef.current = null;
+            setIsEvaluating(false);
+            setLastActivityAt((prev) => prev ?? now);
+          }
           setTranscript((prev) => [...prev, entry].slice(-MAX_TRANSCRIPT_ITEMS));
         }
       } catch {
@@ -117,6 +152,7 @@ export function useBrokerSocket(
       if (event.code === WS_POLICY_VIOLATION) {
         setStatus("auth-error");
         setAuthError("State stream token rejected or expired.");
+        setIsEvaluating(false);
         return;
       }
 
@@ -139,6 +175,7 @@ export function useBrokerSocket(
 
     if (!enabled || !callerId || !uiToken) {
       setStatus("standby");
+      setIsEvaluating(false);
       return;
     }
 
@@ -156,5 +193,13 @@ export function useBrokerSocket(
     };
   }, [callerId, uiToken, enabled, connect]);
 
-  return { state, transcript, status, authError, reconnectCount };
+  return {
+    state,
+    transcript,
+    status,
+    authError,
+    reconnectCount,
+    isEvaluating,
+    lastActivityAt,
+  };
 }

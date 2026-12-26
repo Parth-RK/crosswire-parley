@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -16,6 +16,8 @@ import type {
 } from "../../types/broker";
 
 const DIFFICULTIES: readonly Difficulty[] = ["EASY", "MEDIUM", "HARD", "HELL"];
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function isDifficulty(value: string): value is Difficulty {
   return (DIFFICULTIES as readonly string[]).includes(value);
@@ -41,16 +43,49 @@ export function DossierModal({
   onClose,
   onEscalate,
 }: DossierModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     if (!result) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus();
+
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab" || !dialogRef.current) return;
+      const focusable = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey) {
+        if (
+          document.activeElement === first ||
+          !dialogRef.current.contains(document.activeElement)
+        ) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (
+        document.activeElement === last ||
+        !dialogRef.current.contains(document.activeElement)
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
     }
+
     window.addEventListener("keydown", onKeyDown);
     document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = "";
+      previousFocus?.focus?.();
     };
   }, [result, onClose]);
 
@@ -65,29 +100,39 @@ export function DossierModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Psychological dossier"
+      aria-labelledby="dossier-modal-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
     >
       <div className="pointer-events-none fixed inset-0 animate-green-flash" />
 
-      <div className="relative max-h-[92vh] w-full max-w-2xl animate-rise-in overflow-y-auto border border-crt/40 bg-noir-900 shadow-crt">
+      <div
+        ref={dialogRef}
+        className="relative max-h-[92vh] w-full max-w-2xl animate-rise-in overflow-y-auto border border-crt/40 bg-noir-900 shadow-crt"
+      >
         <div className="pointer-events-none absolute inset-0 opacity-[0.04] [background-image:repeating-linear-gradient(0deg,transparent,transparent_2px,#58ffa1_3px)]" />
 
         <div className="relative flex items-start justify-between gap-4 border-b border-crt/25 px-5 py-4 sm:px-7">
           <div>
-            <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.3em] text-crt/70">
+            <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.24em] text-crt/80">
               <ShieldCheck className="h-3.5 w-3.5" />
               Psychological Dossier
             </div>
-            <h2 className="mt-2 font-display text-3xl tracking-[0.1em] text-white sm:text-4xl">
+            <h2
+              id="dossier-modal-title"
+              className="mt-2 font-display text-3xl tracking-[0.1em] text-white sm:text-4xl"
+            >
               INTEL VERIFIED{" "}
               <span className="text-crt">// DEAL CLOSED</span>
             </h2>
-            <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.18em] text-noir-400">
+            <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.16em] text-noir-400">
               {dossier.difficulty} MODE — {formatDuration(dossier.duration_sec)}{" "}
               — {similarity.toFixed(1)}% MATCH
             </p>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             aria-label="Close dossier"
@@ -99,15 +144,15 @@ export function DossierModal({
 
         <div className="relative grid gap-4 px-5 py-5 sm:grid-cols-3 sm:px-7">
           <div className="border border-noir-700 bg-noir-950/60 px-3 py-3">
-            <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.2em] text-noir-500">
+            <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500">
               <Clock3 className="h-3 w-3" /> time taken
             </div>
-            <div className="mt-1 font-display text-2xl tracking-wider text-white">
+            <div className="mt-1 font-display text-2xl tracking-wider tabular-nums text-white">
               {formatDuration(dossier.duration_sec)}
             </div>
           </div>
           <div className="border border-noir-700 bg-noir-950/60 px-3 py-3">
-            <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.2em] text-noir-500">
+            <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500">
               <Fingerprint className="h-3 w-3" /> top vulnerability
             </div>
             <div className="mt-1 font-display text-xl tracking-wide text-gold">
@@ -115,7 +160,7 @@ export function DossierModal({
             </div>
           </div>
           <div className="border border-noir-700 bg-noir-950/60 px-3 py-3">
-            <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.2em] text-noir-500">
+            <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500">
               <ArrowUpRight className="h-3 w-3" /> next tier
             </div>
             <div className="mt-1 font-display text-2xl tracking-wider text-crt">
@@ -125,7 +170,7 @@ export function DossierModal({
         </div>
 
         <div className="relative px-5 pb-5 sm:px-7">
-          <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-noir-500">
+          <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-noir-500">
             Tactics survived
           </div>
           {dossier.tactics_survived.length === 0 ? (
@@ -151,7 +196,7 @@ export function DossierModal({
                         <span className="font-display text-lg tracking-wide text-white">
                           {info.name}
                         </span>
-                        <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-noir-500">
+                        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-noir-500">
                           {info.source}
                         </span>
                       </div>
@@ -175,7 +220,7 @@ export function DossierModal({
               <button
                 type="button"
                 onClick={() => onEscalate(dossier.next_tier as Difficulty)}
-                className="inline-flex items-center gap-2 border border-gold/70 bg-gold/15 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.2em] text-gold transition hover:bg-gold/25"
+                className="inline-flex items-center gap-2 border border-gold/70 bg-gold/15 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-gold transition hover:bg-gold/25"
               >
                 <ArrowUpRight className="h-3.5 w-3.5" />
                 {dossier.next_tier === dossier.difficulty
@@ -186,7 +231,7 @@ export function DossierModal({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex items-center gap-2 border border-crt/60 bg-crt/10 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.2em] text-crt transition hover:bg-crt/20"
+              className="inline-flex items-center gap-2 border border-crt/60 bg-crt/10 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-crt transition hover:bg-crt/20"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               Close Dossier

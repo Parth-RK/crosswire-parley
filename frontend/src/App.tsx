@@ -18,6 +18,7 @@ import { DifficultySelector } from "./components/dialer/DifficultySelector";
 import { HeaderBar } from "./components/layout/HeaderBar";
 import { DecryptTerminal } from "./components/payoff/DecryptTerminal";
 import { DossierModal } from "./components/payoff/DossierModal";
+import { PostLossDebrief } from "./components/payoff/PostLossDebrief";
 import { PsychMeters } from "./components/telemetry/PsychMeters";
 import { useBrokerSocket } from "./hooks/useBrokerSocket";
 import { useCallerId } from "./hooks/useCallerId";
@@ -25,13 +26,64 @@ import { useChapters } from "./hooks/useChapters";
 import { useHealth } from "./hooks/useHealth";
 import { useTwilioVoice } from "./hooks/useTwilioVoice";
 import { fetchSessionStatus } from "./services/api";
-import { formatDuration, titleCase } from "./services/format";
+import {
+  formatDuration,
+  formatTimestamp,
+  titleCase,
+} from "./services/format";
 import type {
+  CallPhase,
   CallStatus,
   Difficulty,
   SessionStatusResponse,
   VerifyIntelResult,
 } from "./types/broker";
+
+const IDLE_WARNING_MS = 15_000;
+
+const PHASE_META: Record<
+  CallPhase,
+  { label: string; tone: string; dot: string }
+> = {
+  standby: {
+    label: "Standby",
+    tone: "border-noir-600 bg-noir-850 text-noir-400",
+    dot: "bg-noir-500",
+  },
+  connecting: {
+    label: "Connecting",
+    tone: "border-gold/50 bg-gold/10 text-gold",
+    dot: "bg-gold animate-pulse",
+  },
+  live: {
+    label: "Live",
+    tone: "border-crt/50 bg-crt/10 text-crt",
+    dot: "bg-crt animate-pulse",
+  },
+  evaluating: {
+    label: "Evaluating Turn",
+    tone: "border-sky-400/50 bg-sky-400/10 text-sky-300",
+    dot: "bg-sky-300 animate-pulse",
+  },
+  "idle-warning": {
+    label: "Idle Warning",
+    tone: "border-gold/60 bg-gold/15 text-gold",
+    dot: "bg-gold animate-pulse",
+  },
+  ended: {
+    label: "Ended",
+    tone: "border-noir-600 bg-noir-850 text-noir-300",
+    dot: "bg-noir-400",
+  },
+};
+
+function isLossStatus(status: CallStatus | undefined): boolean {
+  return (
+    status === "LOST_SUSPICION" ||
+    status === "LOST_PATIENCE" ||
+    status === "LOST_SOLD_TO_RIVAL"
+  );
+}
 
 function shortIdentity(value: string): string {
   if (value.length <= 30) return value;
@@ -79,11 +131,39 @@ export default function App() {
   const voice = useTwilioVoice(callerId);
   const socket = useBrokerSocket(callerId, voice.uiToken);
   const wiretapRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const [liveStartedAt, setLiveStartedAt] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const handleWiretapScroll = useCallback(() => {
+    const el = wiretapRef.current;
+    if (!el) return;
+    stickToBottomRef.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  }, []);
 
   useEffect(() => {
     const el = wiretapRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [socket.transcript.length]);
+
+  useEffect(() => {
+    document.title = activeChapter
+      ? `${activeChapter.title.toUpperCase()} // CROSSWIRE PARLEY`
+      : "CROSSWIRE PARLEY";
+  }, [activeChapter]);
+
+  useEffect(() => {
+    if (voice.status === "live") {
+      setLiveStartedAt((prev) => prev ?? Date.now());
+      setNowMs(Date.now());
+      const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+      return () => window.clearInterval(id);
+    }
+    setLiveStartedAt(null);
+  }, [voice.status]);
 
   useEffect(() => {
     if (!activeChapter) return;
@@ -205,6 +285,35 @@ export default function App() {
   const elapsedSec = activeState
     ? Math.max(0, effectiveTotalSeconds - activeState.time_remaining_sec)
     : null;
+  const lastActivity = socket.lastActivityAt ?? liveStartedAt;
+  const callPhase: CallPhase = (() => {
+    if (activeState?.call_status && activeState.call_status !== "ACTIVE") {
+      return "ended";
+    }
+    if (
+      voice.status === "requesting-token" ||
+      voice.status === "registering" ||
+      voice.status === "dialing"
+    ) {
+      return "connecting";
+    }
+    if (voice.status === "live") {
+      if (socket.isEvaluating) return "evaluating";
+      if (lastActivity !== null && nowMs - lastActivity >= IDLE_WARNING_MS) {
+        return "idle-warning";
+      }
+      return "live";
+    }
+    if (voice.status === "ended") return "ended";
+    return "standby";
+  })();
+  const phaseMeta = PHASE_META[callPhase];
+  const outcomeAnnouncement =
+    activeChapter && activeState?.call_status && activeState.call_status !== "ACTIVE"
+      ? `Call ended: ${callStatusLabel(activeState.call_status, activeChapter.rival_label)}.`
+      : activeState?.evaluation_failed
+        ? "Evaluator unavailable. Last turn was not scored."
+        : "";
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-noir-950 text-noir-200">
@@ -225,6 +334,14 @@ export default function App() {
       />
 
       <main className="relative z-10 mx-auto max-w-6xl px-4 pb-14 pt-6">
+        <div
+          className="sr-only"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {outcomeAnnouncement}
+        </div>
         {chaptersError && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border border-alert/60 bg-alert/10 px-4 py-3 font-mono text-xs text-alert">
             <div className="flex items-center gap-2">
@@ -271,11 +388,11 @@ export default function App() {
                   <header className="flex items-center justify-between border-b border-noir-700 px-4 py-3">
                     <div className="flex items-center gap-2">
                       <PhoneCall className="h-4 w-4 text-crt" />
-                      <h2 className="font-mono text-[11px] uppercase tracking-[0.28em] text-noir-300">
+                      <h2 className="font-mono text-[11px] uppercase tracking-[0.22em] text-noir-300">
                         Dialer
                       </h2>
                     </div>
-                    <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-noir-500">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-noir-500">
                       {tierMeta.accent}
                     </span>
                   </header>
@@ -351,7 +468,7 @@ export default function App() {
                           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                           <span>{voice.error}</span>
                         </div>
-                        <p className="mt-1 pl-6 font-mono text-[10px] leading-relaxed text-alert/70">
+                        <p className="mt-1 pl-6 font-mono text-[10px] leading-relaxed text-alert">
                           Browser calls need TWILIO_ACCOUNT_SID,
                           TWILIO_API_KEY_* and TWILIO_TWIML_APP_SID. For a $0
                           dry run, use the CLI harness.
@@ -388,14 +505,14 @@ export default function App() {
                     ))}
                   </ol>
                   <div className="mt-3 flex items-center justify-between border-t border-noir-800 pt-3">
-                    <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-noir-600">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-noir-600">
                       caller memory persists in sqlite
                     </span>
                     <button
                       type="button"
                       onClick={handleNewIdentity}
                       disabled={busy}
-                      className="inline-flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-noir-500 transition hover:text-crt disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-noir-500 transition hover:text-crt disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <RefreshCcw className="h-3 w-3" />
                       new identity
@@ -418,30 +535,63 @@ export default function App() {
                 <PsychMeters
                   state={activeState}
                   winThreshold={winThreshold}
+                  initialStats={tierMeta}
                   npcCodename={activeChapter.npc_codename}
                   tactics={activeChapter.tactics}
                 />
 
+                {activeState &&
+                  selectedDifficulty &&
+                  isLossStatus(activeState.call_status) && (
+                    <PostLossDebrief
+                      state={activeState}
+                      difficulty={selectedDifficulty}
+                      winThreshold={winThreshold}
+                      npcCodename={activeChapter.npc_codename}
+                      rivalLabel={activeChapter.rival_label}
+                      tactics={activeChapter.tactics}
+                      busy={busy}
+                      onRetry={(tier) => void handleEscalate(tier)}
+                    />
+                  )}
+
                 <section className="border border-noir-600 bg-noir-900/80">
-                  <header className="flex items-center justify-between border-b border-noir-700 px-4 py-2.5">
+                  <header className="flex flex-wrap items-center justify-between gap-2 border-b border-noir-700 px-4 py-2.5">
                     <div className="flex items-center gap-2">
                       <Radio className="h-3.5 w-3.5 text-crt" />
-                      <h2 className="font-mono text-[10px] uppercase tracking-[0.26em] text-noir-300">
+                      <h2 className="font-mono text-[11px] uppercase tracking-[0.2em] text-noir-300">
                         Wiretap Log
                       </h2>
                     </div>
-                    <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-noir-500">
-                      redacted live feed
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        role="status"
+                        aria-live="polite"
+                        className={`inline-flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] ${phaseMeta.tone}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${phaseMeta.dot}`}
+                        />
+                        {phaseMeta.label}
+                      </span>
+                      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-noir-500">
+                        redacted live feed
+                      </span>
+                    </div>
                   </header>
                   <div
                     ref={wiretapRef}
-                    className="h-28 space-y-1.5 overflow-y-auto px-4 py-2.5 font-mono text-[11px] leading-snug"
+                    onScroll={handleWiretapScroll}
+                    role="log"
+                    aria-live="polite"
+                    aria-label="Wiretap transcript log"
+                    className="h-64 space-y-2 overflow-y-auto px-4 py-3 font-mono text-xs leading-relaxed sm:h-72"
                   >
                     {visibleTranscript.length === 0 ? (
                       <p className="text-noir-600">
-                        Tap standby — intercepted speech and interruptions
-                        stream here.
+                        Tap standby — intercepted speech, timestamps, and
+                        tactical counters stream here.
                       </p>
                     ) : (
                       visibleTranscript.map((entry) => {
@@ -457,22 +607,29 @@ export default function App() {
                             : entry.role === "system"
                               ? "SYSTEM"
                               : activeChapter.npc_codename.toUpperCase();
+                        const tacticLabel = entry.tactic
+                          ? (activeChapter.tactics[entry.tactic]?.name ??
+                            titleCase(entry.tactic))
+                          : "";
                         return (
                           <div
                             key={entry.id}
-                            className="flex items-baseline gap-2"
+                            className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-noir-800/70 pb-1.5 last:border-b-0 last:pb-0"
                           >
+                            <span className="shrink-0 text-[10px] tabular-nums text-noir-500">
+                              {formatTimestamp(entry.timestamp)}
+                            </span>
                             <span
-                              className={`shrink-0 text-[9px] uppercase tracking-[0.14em] ${roleColor}`}
+                              className={`shrink-0 text-[10px] uppercase tracking-[0.12em] ${roleColor}`}
                             >
                               [{label}]
                             </span>
-                            <span className="min-w-0 flex-1 break-words text-noir-200">
+                            <span className="min-w-0 flex-1 break-words text-noir-100">
                               {entry.text}
                             </span>
-                            {entry.tactic && (
-                              <span className="shrink-0 text-[9px] uppercase tracking-[0.12em] text-noir-600">
-                                {entry.tactic}
+                            {tacticLabel && (
+                              <span className="shrink-0 border border-noir-700 bg-noir-950/70 px-1.5 py-0.5 text-[10px] text-noir-400">
+                                {tacticLabel}
                               </span>
                             )}
                           </div>
@@ -504,7 +661,7 @@ export default function App() {
       </main>
 
       <footer className="relative z-10 border-t border-noir-800 bg-noir-950/80">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 font-mono text-[9px] uppercase tracking-[0.2em] text-noir-600">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 font-mono text-[10px] uppercase tracking-[0.16em] text-noir-600">
           <span className="flex items-center gap-1.5">
             <BadgeDollarSign className="h-3 w-3" />
             {health

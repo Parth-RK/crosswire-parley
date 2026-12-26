@@ -9,7 +9,11 @@ import {
 } from "lucide-react";
 
 import { percent, titleCase } from "../../services/format";
-import type { BrokerState, TacticMetadata } from "../../types/broker";
+import type {
+  BrokerState,
+  DifficultyMetadata,
+  TacticMetadata,
+} from "../../types/broker";
 import { MemoryFlagsList } from "./MemoryFlagsList";
 import { TacticBadge } from "./TacticBadge";
 
@@ -72,7 +76,14 @@ function Meter({
           </span>
         </div>
       </div>
-      <div className="relative mt-2 h-1.5 overflow-hidden bg-noir-700">
+      <div
+        className="relative mt-2 h-1.5 overflow-hidden bg-noir-700"
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={width}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
         <div
           className={`h-full transition-all duration-500 ease-out ${barClass}`}
           style={{ width: `${width}%` }}
@@ -93,6 +104,10 @@ function Meter({
 interface PsychMetersProps {
   state: BrokerState | null;
   winThreshold: number;
+  initialStats?: Pick<
+    DifficultyMetadata,
+    "compliance" | "suspicion" | "patience"
+  >;
   npcCodename: string;
   tactics: Record<string, TacticMetadata>;
 }
@@ -100,12 +115,13 @@ interface PsychMetersProps {
 export function PsychMeters({
   state,
   winThreshold,
+  initialStats,
   npcCodename,
   tactics,
 }: PsychMetersProps) {
-  const compliance = state?.compliance ?? 0;
-  const suspicion = state?.suspicion ?? 0.1;
-  const patience = state?.patience ?? 1;
+  const compliance = state?.compliance ?? initialStats?.compliance ?? 0;
+  const suspicion = state?.suspicion ?? initialStats?.suspicion ?? 0.1;
+  const patience = state?.patience ?? initialStats?.patience ?? 1;
   const leverage = state?.leverage_exposed ?? 0;
   const delta = state?.last_delta ?? undefined;
   const flags = state?.memory_flags ?? [];
@@ -118,17 +134,23 @@ export function PsychMeters({
       <header className="flex items-center justify-between border-b border-noir-700 px-4 py-3">
         <div className="flex items-center gap-2">
           <BrainCircuit className="h-4 w-4 text-crt" />
-          <h2 className="font-mono text-[11px] uppercase tracking-[0.28em] text-noir-300">
+          <h2 className="font-mono text-[11px] uppercase tracking-[0.22em] text-noir-300">
             Psychological State
           </h2>
         </div>
-        <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-noir-500">
-          turn {String(state?.turn_count ?? 0).padStart(2, "0")}
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500">
+          {state
+            ? `turn ${String(state.turn_count).padStart(2, "0")}`
+            : "tier baseline"}
         </span>
       </header>
 
       {evalFailed && (
-        <div className="flex items-center gap-2 border-b border-gold/50 bg-gold/10 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-gold">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 border-b border-gold/50 bg-gold/10 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-gold"
+        >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           Evaluator unavailable — last turn was not scored; meters unchanged.
         </div>

@@ -96,7 +96,7 @@ export function HeaderBar({
               <div className="animate-flicker font-display text-2xl leading-none tracking-[0.18em] text-white">
                 {title}
               </div>
-              <div className="font-mono text-[9px] uppercase tracking-[0.28em] text-noir-500">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-noir-500">
                 {subtitle}
               </div>
             </div>
@@ -126,9 +126,9 @@ export function HeaderBar({
                   </select>
                 </label>
               ) : (
-                <span className="inline-flex items-center gap-1.5 border border-noir-600 bg-noir-900 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.18em] text-noir-300">
+                <span className="inline-flex items-center gap-1.5 border border-noir-600 bg-noir-900 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-noir-300">
                   <BookOpen className="h-3 w-3 text-crt" />
-                  CH1: {activeChapter.title}
+                  {activeChapter.title} · v{activeChapter.version}
                 </span>
               ))}
 
@@ -160,19 +160,19 @@ export function HeaderBar({
       </header>
 
       <div className="relative z-10 border-b border-noir-800 bg-noir-900/50">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2 font-mono text-[9px] uppercase tracking-[0.22em] text-noir-500">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500">
           {health ? (
             <>
-              <span className={health.kill_switch ? "text-alert" : "text-crt/70"}>
+              <span className={health.kill_switch ? "text-alert" : "text-crt/80"}>
                 {health.kill_switch ? "kill switch active" : "service online"}
               </span>
               <span>active calls: {health.active_calls}</span>
-              <span className={health.twilio_configured ? "text-crt/70" : "text-gold"}>
+              <span className={health.twilio_configured ? "text-crt/80" : "text-gold"}>
                 {health.twilio_configured
                   ? "twilio configured"
                   : "twilio unconfigured"}
               </span>
-              <span className={health.enforce_signatures ? "text-crt/70" : "text-gold"}>
+              <span className={health.enforce_signatures ? "text-crt/80" : "text-gold"}>
                 {health.enforce_signatures
                   ? "signatures enforced"
                   : "signatures off (dev)"}
@@ -189,7 +189,7 @@ export function HeaderBar({
             </span>
           )}
           {activeChapter && (
-            <span className="text-alert/80">
+            <span className="text-alert">
               {activeChapter.rival_label} is holding
             </span>
           )}

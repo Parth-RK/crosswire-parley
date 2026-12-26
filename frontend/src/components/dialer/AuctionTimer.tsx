@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlarmClock, Hourglass, Radio } from "lucide-react";
 
 import { formatDuration } from "../../services/format";
@@ -50,13 +50,19 @@ export function AuctionTimer({
 }: AuctionTimerProps) {
   const fallback = Math.min(totalSeconds, seconds ?? totalSeconds);
   const [remaining, setRemaining] = useState(fallback);
+  const [announcement, setAnnouncement] = useState("");
+  const announcedRef = useRef<"none" | "warning" | "critical">("none");
 
   useEffect(() => {
     setRemaining(Math.min(totalSeconds, Math.max(0, seconds ?? totalSeconds)));
   }, [seconds, totalSeconds]);
 
   useEffect(() => {
-    if (!running) return;
+    if (!running) {
+      announcedRef.current = "none";
+      setAnnouncement("");
+      return;
+    }
     const id = window.setInterval(() => {
       setRemaining((current) => Math.max(0, current - 1));
     }, 1000);
@@ -72,6 +78,20 @@ export function AuctionTimer({
 
   const critical = remaining < 60;
   const warning = remaining < 120;
+
+  useEffect(() => {
+    if (!running) return;
+    if (critical && announcedRef.current !== "critical") {
+      announcedRef.current = "critical";
+      setAnnouncement(
+        `Warning: under one minute remaining. ${rivalLabel} is moving.`,
+      );
+    } else if (warning && !critical && announcedRef.current === "none") {
+      announcedRef.current = "warning";
+      setAnnouncement("Under two minutes remaining on the auction clock.");
+    }
+  }, [running, warning, critical, rivalLabel]);
+
   const ringClass = critical
     ? "stroke-alert"
     : warning
@@ -82,6 +102,7 @@ export function AuctionTimer({
     : warning
       ? "text-gold"
       : "text-crt";
+  const currentStatus = statusLabel(callStatus, running);
 
   return (
     <section
@@ -91,10 +112,13 @@ export function AuctionTimer({
           : "border-noir-600"
       }`}
     >
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
       <div className="flex items-center justify-between border-b border-noir-700 px-4 py-3">
         <div className="flex items-center gap-2">
           <AlarmClock className="h-4 w-4 text-crt" />
-          <h2 className="font-mono text-[11px] uppercase tracking-[0.28em] text-noir-300">
+          <h2 className="font-mono text-[11px] uppercase tracking-[0.22em] text-noir-300">
             Auction Clock
           </h2>
         </div>
@@ -111,7 +135,7 @@ export function AuctionTimer({
             }`}
           />
           <span
-            className={`font-mono text-[10px] uppercase tracking-[0.18em] ${
+            className={`font-mono text-[10px] uppercase tracking-[0.16em] ${
               socketStatus === "auth-error"
                 ? "text-alert"
                 : socketStatus === "connecting" || socketStatus === "retrying"
@@ -131,8 +155,16 @@ export function AuctionTimer({
       </div>
 
       <div className="flex items-center gap-5 px-4 py-5">
-        <div className="relative h-28 w-28 shrink-0">
-          <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
+        <div
+          className="relative h-28 w-28 shrink-0"
+          role="timer"
+          aria-label={`Auction timer: ${formatDuration(remaining)} remaining, ${currentStatus}`}
+        >
+          <svg
+            viewBox="0 0 100 100"
+            className="h-full w-full -rotate-90"
+            aria-hidden="true"
+          >
             <circle
               cx="50"
               cy="50"
@@ -159,7 +191,7 @@ export function AuctionTimer({
             >
               {formatDuration(remaining)}
             </span>
-            <span className="mt-1 font-mono text-[9px] uppercase tracking-[0.2em] text-noir-500">
+            <span className="mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-noir-500">
               remaining
             </span>
           </div>
@@ -176,7 +208,7 @@ export function AuctionTimer({
             }`}
           >
             <Hourglass className="h-3.5 w-3.5" />
-            {statusLabel(callStatus, running)}
+            {currentStatus}
           </div>
           <p className="mt-2 text-sm leading-relaxed text-noir-300">
             {critical && running
@@ -188,7 +220,7 @@ export function AuctionTimer({
           <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-[10px] uppercase tracking-[0.14em]">
             <div className="border border-noir-700 bg-noir-950/60 px-2 py-1.5">
               <div className="text-noir-500">window</div>
-              <div className="text-noir-200">{formatDuration(totalSeconds)}</div>
+              <div className="tabular-nums text-noir-200">{formatDuration(totalSeconds)}</div>
             </div>
             <div className="border border-noir-700 bg-noir-950/60 px-2 py-1.5">
               <div className="text-noir-500">mode</div>
