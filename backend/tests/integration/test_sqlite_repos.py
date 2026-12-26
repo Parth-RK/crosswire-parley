@@ -292,13 +292,16 @@ async def test_concurrent_write_is_isolated_from_failing_transaction(
     await entered.wait()
 
     sibling_task = asyncio.create_task(flags.set_kill_switch(True))
+    read_task = asyncio.create_task(sessions.get_session("CA-ISO"))
     await asyncio.sleep(0.02)
     release.set()
 
     with pytest.raises(RuntimeError, match="boom"):
         await failing_task
     await sibling_task
+    concurrent_read = await read_task
 
+    assert concurrent_read is not None and concurrent_read.duration_sec == 0
     row = await sessions.get_session("CA-ISO")
     assert row is not None and row.duration_sec == 0
     assert await flags.is_kill_switch_active() is True

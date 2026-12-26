@@ -117,6 +117,12 @@ class Database:
             await self.connection.commit()
 
     @asynccontextmanager
+    async def read(self) -> AsyncIterator[None]:
+        """Serialize reads against open transactions on the shared connection."""
+        async with self._lock:
+            yield
+
+    @asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
         """Serialize multi-statement writes and roll back on error/cancel."""
         async with self._lock:

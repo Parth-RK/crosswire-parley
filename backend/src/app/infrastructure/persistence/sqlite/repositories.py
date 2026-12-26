@@ -285,41 +285,46 @@ class SQLiteSessionRepo:
                     session_intel_sentence,
                 ),
             )
-            session = await self.get_session(call_sid)
+            session = await self._get_session_tx(call_sid)
         if session is None:  # pragma: no cover - defensive
             raise RuntimeError(f"failed to create session {call_sid!r}")
         return session
 
-    async def get_session(self, call_sid: str) -> CallSessionRecord | None:
+    async def _get_session_tx(self, call_sid: str) -> CallSessionRecord | None:
         row = await self._db.fetchone(
             "SELECT * FROM call_sessions WHERE call_sid = ?", (call_sid,)
         )
         return self._row_to_record(row) if row else None
 
+    async def get_session(self, call_sid: str) -> CallSessionRecord | None:
+        async with self._db.read():
+            return await self._get_session_tx(call_sid)
+
     async def get_latest_released_session(
         self, caller_id: str, chapter_id: str | None = None
     ) -> CallSessionRecord | None:
-        if chapter_id is not None:
-            row = await self._db.fetchone(
-                """
-                SELECT * FROM call_sessions
-                 WHERE caller_id = ? AND chapter_id = ? AND intel_released = 1
-                 ORDER BY created_at DESC, rowid DESC
-                 LIMIT 1
-                """,
-                (caller_id, chapter_id),
-            )
-        else:
-            row = await self._db.fetchone(
-                """
-                SELECT * FROM call_sessions
-                 WHERE caller_id = ? AND intel_released = 1
-                 ORDER BY created_at DESC, rowid DESC
-                 LIMIT 1
-                """,
-                (caller_id,),
-            )
-        return self._row_to_record(row) if row else None
+        async with self._db.read():
+            if chapter_id is not None:
+                row = await self._db.fetchone(
+                    """
+                    SELECT * FROM call_sessions
+                     WHERE caller_id = ? AND chapter_id = ? AND intel_released = 1
+                     ORDER BY created_at DESC, rowid DESC
+                     LIMIT 1
+                    """,
+                    (caller_id, chapter_id),
+                )
+            else:
+                row = await self._db.fetchone(
+                    """
+                    SELECT * FROM call_sessions
+                     WHERE caller_id = ? AND intel_released = 1
+                     ORDER BY created_at DESC, rowid DESC
+                     LIMIT 1
+                    """,
+                    (caller_id,),
+                )
+            return self._row_to_record(row) if row else None
 
     async def set_intel_released(
         self, call_sid: str, released: bool = True
@@ -341,7 +346,7 @@ class SQLiteSessionRepo:
         if duration_sec < 0:
             raise ValueError("duration_sec must be non-negative")
         async with self._db.transaction():
-            session = await self.get_session(call_sid)
+            session = await self._get_session_tx(call_sid)
             if session is None:
                 return 0
 
@@ -373,7 +378,7 @@ class SQLiteSessionRepo:
             else json.dumps(final_state or {})
         )
         async with self._db.transaction():
-            existing = await self.get_session(call_sid)
+            existing = await self._get_session_tx(call_sid)
             previous_duration = existing.duration_sec if existing else 0
             final_duration = max(previous_duration, int(duration_sec))
 
@@ -412,10 +417,11 @@ class SQLiteFlagRepo:
     async def get_flag(
         self, flag_key: str, default: str | None = None
     ) -> str | None:
-        row = await self._db.fetchone(
-            "SELECT flag_value FROM system_flags WHERE flag_key = ?", (flag_key,)
-        )
-        return row["flag_value"] if row else default
+        async with self._db.read():
+            row = await self._db.fetchone(
+                "SELECT flag_value FROM system_flags WHERE flag_key = ?", (flag_key,)
+            )
+            return row["flag_value"] if row else default
 
     async def set_flag(self, flag_key: str, flag_value: str) -> None:
         async with self._db.transaction():

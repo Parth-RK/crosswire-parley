@@ -223,7 +223,7 @@ class TurnOrchestrator:
         )
         if near_terminal:
             with contextlib.suppress(asyncio.TimeoutError, Exception):
-                await asyncio.wait_for(asyncio.shield(eval_task), timeout=2.5)
+                await asyncio.wait_for(asyncio.shield(eval_task), timeout=1.2)
             if session.state.is_terminal and not session.closing:
                 await self.hangup(session, sink)
                 return
