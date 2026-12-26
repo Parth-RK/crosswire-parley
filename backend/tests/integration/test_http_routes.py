@@ -54,6 +54,10 @@ async def test_health_and_chapters_endpoints(dev_app) -> None:
         "kill_switch": False,
         "active_calls": 0,
         "chapters": ["the_broker"],
+        "enforce_signatures": False,
+        "usage_alert_usd": 10.0,
+        "usage_kill_switch_usd": 18.0,
+        "twilio_configured": False,
     }
 
     chapters = await client.get("/api/chapters")
@@ -202,7 +206,12 @@ async def test_token_returns_voice_grant_and_rate_limits(tmp_path) -> None:
     assert first.status_code == 200
     assert second.status_code == 200
     assert first.json()["token"].count(".") == 2
+    assert first.json()["ui_token"].count(".") == 1
     assert third.status_code == 429
+
+    async with running_app(settings) as (_, pstn_client):
+        blocked = await pstn_client.get("/token", params={"caller_id": "+14155550199"})
+        assert blocked.status_code == 400
 
 
 async def test_verify_intel_endpoint_roundtrip(dev_app) -> None:
@@ -231,6 +240,29 @@ async def test_verify_intel_endpoint_roundtrip(dev_app) -> None:
         },
     )
 
+    bad_guess = await client.post(
+        "/api/verify-intel",
+        json={
+            "caller_id": caller_id,
+            "submitted_text": "completely wrong guess that should fail",
+        },
+    )
+    assert bad_guess.status_code == 200
+    bad_payload = bad_guess.json()
+    assert bad_payload["verified"] is False
+    assert bad_payload["dossier"] is None
+
+    status_before = await client.get(
+        "/api/session-status",
+        params={"caller_id": caller_id, "chapter_id": "the_broker"},
+    )
+    assert status_before.status_code == 200
+    status_payload = status_before.json()
+    assert status_payload["has_released_session"] is True
+    assert status_payload["intel_released"] is True
+    assert status_payload["intel_verified"] is False
+    assert "session_intel_sentence" not in status_payload
+
     ok = await client.post(
         "/api/verify-intel",
         json={
@@ -243,6 +275,19 @@ async def test_verify_intel_endpoint_roundtrip(dev_app) -> None:
     assert payload["verified"] is True
     assert payload["similarity"] == 100.0
     assert payload["dossier"]["tactics_survived"] == ["CALIBRATED_QUESTION"]
+
+    status_after = await client.get(
+        "/api/session-status",
+        params={"caller_id": caller_id, "chapter_id": "the_broker"},
+    )
+    assert status_after.json()["intel_verified"] is True
+
+    empty_status = await client.get(
+        "/api/session-status",
+        params={"caller_id": "nobody", "chapter_id": "the_broker"},
+    )
+    assert empty_status.status_code == 200
+    assert empty_status.json()["has_released_session"] is False
 
     missing = await client.post(
         "/api/verify-intel",

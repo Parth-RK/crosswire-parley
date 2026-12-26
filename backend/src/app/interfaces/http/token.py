@@ -7,11 +7,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.infrastructure.telemetry.rate_limiter import SlidingWindowRateLimiter
+from app.infrastructure.telemetry.ui_token import UITokenSigner
 from app.infrastructure.twilio.token_issuer import (
     TwilioNotConfiguredError,
     TwilioTokenIssuer,
 )
-from app.interfaces.http.dependencies import get_token_issuer, get_token_limiter
+from app.interfaces.http.dependencies import (
+    get_token_issuer,
+    get_token_limiter,
+    get_ui_token_signer,
+)
 
 router = APIRouter(tags=["token"])
 
@@ -24,8 +29,15 @@ async def token(
     caller_id: Annotated[str, Query(..., min_length=1, max_length=MAX_IDENTITY_LENGTH)],
     limiter: Annotated[SlidingWindowRateLimiter, Depends(get_token_limiter)],
     issuer: Annotated[TwilioTokenIssuer, Depends(get_token_issuer)],
-) -> dict[str, str]:
-    """Mint a short-lived VoiceGrant JWT for the Browser SDK."""
+    ui_signer: Annotated[UITokenSigner, Depends(get_ui_token_signer)],
+) -> dict[str, str | int]:
+    """Mint a short-lived VoiceGrant JWT and UI WebSocket token for the Browser SDK."""
+    if caller_id.startswith("+"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Phone-number caller IDs cannot request browser tokens",
+        )
+
     client_ip = request.client.host if request.client else "unknown"
     if not await limiter.allow(client_ip):
         raise HTTPException(
@@ -41,4 +53,10 @@ async def token(
             detail=str(exc),
         ) from exc
 
-    return {"token": issued.token, "identity": issued.identity}
+    ui_token, ui_token_expires_at = ui_signer.issue(caller_id)
+    return {
+        "token": issued.token,
+        "identity": issued.identity,
+        "ui_token": ui_token,
+        "ui_token_expires_at": ui_token_expires_at,
+    }

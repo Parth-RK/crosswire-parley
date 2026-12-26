@@ -128,11 +128,7 @@ def test_fast_and_slow_prompts_hydrate_from_chapter(
         session_intel_sentence="The red ledger is buried under Pier Nine at midnight.",
     ).model_copy(update={"active_tactic": TacticID.FINAL_TEST})
 
-    prompt = build_fast_system_prompt(
-        state,
-        broker_profile,
-        returning_hook="Back for another file? Don't get cocky.",
-    )
+    prompt = build_fast_system_prompt(state, broker_profile)
     assert "The Broker" in prompt
     assert "HARD" in prompt
     assert "FINAL_TEST" in prompt
@@ -284,3 +280,125 @@ async def test_barge_in_keeps_eval_running_and_resets_interrupt_flag(
     assert humanized_fallback is not None
     assert "_" not in humanized_fallback
     assert "claimed solo operator" in humanized_fallback
+
+
+async def test_easy_strong_leverage_jump_waits_for_eval_and_skips_double_reply(
+    broker_profile: ChapterProfile,
+) -> None:
+    win_eval = EvaluatorOutput(
+        caller_intent=CallerIntent.STRONG_LEVERAGE,
+        caller_tone=CallerTone.CONFIDENT,
+        contradiction_detected=False,
+        contradiction_detail=None,
+        new_memory_flags=[],
+    )
+    orchestrator = TurnOrchestrator(
+        llm=FakeLLMGateway(tokens=("This should never stream.",), evaluation=win_eval),
+        chapters=InMemoryChapterCatalog([broker_profile]),
+        session_repo=InMemorySessionRepo(),
+        memory_repo=InMemoryMemoryRepo(),
+        registry=SessionRegistry(max_concurrent=3),
+        ui_bus=InMemoryUIEventBus(),
+    )
+    session = await orchestrator.bootstrap_session(
+        call_sid="CA-EASY-JUMP",
+        session_id="VX-EASY-JUMP",
+        caller_id="browser-easy-jump",
+        chapter_id="the_broker",
+        difficulty=Difficulty.EASY,
+        client_type=ClientType.BROWSER_SDK,
+    )
+    # 0.50 is 0.25 below win_threshold (0.75), outside the old 0.22 gate,
+    # but EASY STRONG_LEVERAGE adds +0.28 in a single turn.
+    session.state = session.state.model_copy(update={"compliance": 0.50})
+    sink = InMemoryRelaySink()
+    await orchestrator.process_turn(session, sink, "I hold your lever. Deal now.")
+
+    text_frames = [frame["token"] for frame in sink.sent if frame.get("type") == "text"]
+    assert all("never stream" not in token for token in text_frames)
+    assert session.state.call_status is CallStatus.WON
+    assert any(session.state.session_intel_sentence in token for token in text_frames)
+
+
+async def test_evaluator_failure_applies_zero_deltas_and_emits_notice(
+    broker_profile: ChapterProfile,
+) -> None:
+    class FailingEvalLLM(FakeLLMGateway):
+        async def evaluate_turn(
+            self, messages: list[dict[str, str]], *, max_tokens: int = 150
+        ) -> EvaluatorOutput:
+            raise RuntimeError("classifier down")
+
+    ui_bus = InMemoryUIEventBus()
+    orchestrator = TurnOrchestrator(
+        llm=FailingEvalLLM(tokens=("Still waiting.",)),
+        chapters=InMemoryChapterCatalog([broker_profile]),
+        session_repo=InMemorySessionRepo(),
+        memory_repo=InMemoryMemoryRepo(),
+        registry=SessionRegistry(max_concurrent=3),
+        ui_bus=ui_bus,
+    )
+    session = await orchestrator.bootstrap_session(
+        call_sid="CA-EVAL-FAIL",
+        session_id="VX-EVAL-FAIL",
+        caller_id="browser-eval-fail",
+        chapter_id="the_broker",
+        difficulty=Difficulty.MEDIUM,
+        client_type=ClientType.BROWSER_SDK,
+    )
+    before = session.state.model_copy(deep=True)
+    sink = InMemoryRelaySink()
+    await orchestrator.process_turn(session, sink, "Concrete offer: eighty grand.")
+
+    assert session.state.compliance == before.compliance
+    assert session.state.suspicion == before.suspicion
+    assert session.state.patience == before.patience
+    assert session.state.leverage_exposed == before.leverage_exposed
+    assert session.state.active_tactic == before.active_tactic
+
+    state_events = [
+        payload for _, payload in ui_bus.events if payload.get("event") == "STATE_UPDATE"
+    ]
+    assert state_events[-1]["evaluation_failed"] is True
+    assert state_events[-1]["last_intent"] is None
+    assert state_events[-1]["last_delta"] == {
+        "compliance": 0.0,
+        "suspicion": 0.0,
+        "patience": 0.0,
+        "leverage_exposed": 0.0,
+    }
+    transcripts = [
+        payload for _, payload in ui_bus.events if payload.get("event") == "TRANSCRIPT"
+    ]
+    assert any("EVALUATOR UNAVAILABLE" in item["text"] for item in transcripts)
+
+
+async def test_dtmf_reply_broadcasts_transcript(
+    broker_profile: ChapterProfile,
+) -> None:
+    ui_bus = InMemoryUIEventBus()
+    orchestrator = TurnOrchestrator(
+        llm=FakeLLMGateway(),
+        chapters=InMemoryChapterCatalog([broker_profile]),
+        session_repo=InMemorySessionRepo(),
+        memory_repo=InMemoryMemoryRepo(),
+        registry=SessionRegistry(max_concurrent=3),
+        ui_bus=ui_bus,
+    )
+    session = await orchestrator.bootstrap_session(
+        call_sid="CA-DTMF-UI",
+        session_id="VX-DTMF-UI",
+        caller_id="browser-dtmf",
+        chapter_id="the_broker",
+        difficulty=Difficulty.MEDIUM,
+        client_type=ClientType.BROWSER_SDK,
+    )
+    sink = InMemoryRelaySink()
+    await orchestrator.handle_dtmf(session, sink, "*")
+
+    transcripts = [
+        payload for _, payload in ui_bus.events if payload.get("event") == "TRANSCRIPT"
+    ]
+    assert transcripts
+    assert transcripts[-1]["role"] == "npc"
+    assert str(session.state.time_remaining_sec) in transcripts[-1]["text"]

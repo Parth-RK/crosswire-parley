@@ -10,7 +10,7 @@ from typing import Any
 
 import litellm
 
-from app.domain.models.evaluation import CallerIntent, CallerTone, EvaluatorOutput
+from app.domain.models.evaluation import EvaluatorOutput, failed_evaluation
 
 logger = logging.getLogger(__name__)
 
@@ -128,11 +128,5 @@ class LiteLLMGateway:
         try:
             return await self.evaluate_turn_raw(messages, max_tokens=max_tokens)
         except Exception:
-            logger.exception("Slow-path evaluator failed; using neutral fallback")
-            return EvaluatorOutput(
-                caller_intent=CallerIntent.VAGUE_OR_STALL,
-                caller_tone=CallerTone.CALM,
-                contradiction_detected=False,
-                contradiction_detail=None,
-                new_memory_flags=[],
-            )
+            logger.exception("Slow-path evaluator failed; using zero-penalty fallback")
+            return failed_evaluation()

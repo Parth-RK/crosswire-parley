@@ -133,3 +133,16 @@ class ChapterProfile(BaseModel):
             return None
         spoken_lie = last_lie.replace("_", " ").strip() if last_lie else ""
         return template.format(last_lie=spoken_lie or "that story")
+
+    def resolve_opening_line(
+        self,
+        difficulty: Difficulty,
+        last_outcome: str | None = None,
+        exposed_weaknesses: list[str] | None = None,
+    ) -> str:
+        """Choose returning-caller taunt or tier opening line."""
+        last_lie = exposed_weaknesses[-1] if exposed_weaknesses else None
+        return (
+            self.returning_hook(last_outcome, last_lie)
+            or self.difficulty_config(difficulty).opening_line
+        )

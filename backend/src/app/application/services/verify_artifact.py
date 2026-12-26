@@ -22,7 +22,7 @@ class ArtifactNotReleasedError(LookupError):
 class VerifyArtifactOutcome:
     verified: bool
     similarity: float
-    dossier: PsychologicalDossier
+    dossier: PsychologicalDossier | None
 
 
 class VerifyArtifactService:
@@ -59,16 +59,16 @@ class VerifyArtifactService:
         result = verify_artifact(
             submitted_text, session.session_intel_sentence, threshold=threshold
         )
+        dossier: PsychologicalDossier | None = None
         if result.verified:
             await self._session_repo.mark_intel_verified(session.call_sid)
-
-        dossier = build_dossier(
-            chapter_id=session.chapter_id,
-            difficulty=session.difficulty,
-            duration_sec=session.duration_sec,
-            call_status=session.call_status,
-            final_state=session.final_state,
-        )
+            dossier = build_dossier(
+                chapter_id=session.chapter_id,
+                difficulty=session.difficulty,
+                duration_sec=session.duration_sec,
+                call_status=session.call_status,
+                final_state=session.final_state,
+            )
         return VerifyArtifactOutcome(
             verified=result.verified,
             similarity=result.similarity,

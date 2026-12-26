@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     twilio_api_key_secret: str = ""
     twilio_twiml_app_sid: str = ""
     twilio_phone_number: str = ""
+    ui_token_secret: str = ""
 
     # --- ElevenLabs v4 voice IDs (VOICE_ID-v4-SPEED_STABILITY_SIMILARITY) ---
     voice_id_easy: str = "xxxxxxxx-v4-1.02_0.55_0.75"

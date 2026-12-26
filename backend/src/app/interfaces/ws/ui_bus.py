@@ -10,6 +10,7 @@ from fastapi import WebSocketDisconnect
 class UIHub:
     """Fan-out bus implementing UIEventBus for ``/ws/ui/{caller_id}``."""
 
+    # shortcut: single-process memory state; keep uvicorn at --workers 1.
     def __init__(self) -> None:
         self._connections: dict[str, set[Any]] = {}
 

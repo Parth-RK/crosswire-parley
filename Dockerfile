@@ -23,4 +23,7 @@ COPY chapters ./chapters
 COPY --from=frontend-builder /app/frontend/dist ./static
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-ping-interval", "20", "--ws-ping-timeout", "20"]
+# Keep single worker while SessionRegistry, UIHub, and token rate limiter are in-memory.
+# Override FORWARDED_ALLOW_IPS in production to trust your reverse proxy IP.
+ENV FORWARDED_ALLOW_IPS=127.0.0.1
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--ws-ping-interval", "20", "--ws-ping-timeout", "20"]

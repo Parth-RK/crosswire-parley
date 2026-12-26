@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from dataclasses import dataclass
 
 from app.application.ports.chapters import ChapterCatalog
@@ -23,6 +24,7 @@ from app.infrastructure.persistence.sqlite.repositories import (
 )
 from app.infrastructure.telemetry.latency import LatencyTelemetry
 from app.infrastructure.telemetry.rate_limiter import SlidingWindowRateLimiter
+from app.infrastructure.telemetry.ui_token import UITokenSigner
 from app.infrastructure.twilio.token_issuer import TwilioTokenIssuer
 from app.interfaces.ws.ui_bus import UIHub
 
@@ -43,6 +45,7 @@ class AppContainer:
     ui_hub: UIHub
     token_limiter: SlidingWindowRateLimiter
     token_issuer: TwilioTokenIssuer
+    ui_token_signer: UITokenSigner
     latency: LatencyTelemetry
     finops_guard: FinOpsGuard
     verify_artifact: VerifyArtifactService
@@ -87,6 +90,12 @@ class AppContainer:
                 api_key_secret=settings.twilio_api_key_secret,
                 twiml_app_sid=settings.twilio_twiml_app_sid,
             )
+            ui_secret = (
+                settings.ui_token_secret
+                or settings.twilio_auth_token
+                or secrets.token_urlsafe(32)
+            )
+            ui_token_signer = UITokenSigner(ui_secret)
             latency = LatencyTelemetry(
                 enabled=settings.telemetry_log_latency,
                 target_ttfb_ms=settings.latency_target_ttfb_ms,
@@ -129,6 +138,7 @@ class AppContainer:
                 ui_hub=hub,
                 token_limiter=limiter,
                 token_issuer=token_issuer,
+                ui_token_signer=ui_token_signer,
                 latency=latency,
                 finops_guard=finops_guard,
                 verify_artifact=verify_service,

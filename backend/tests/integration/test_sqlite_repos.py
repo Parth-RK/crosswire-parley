@@ -193,3 +193,35 @@ async def test_litellm_gateway_streaming_and_safe_fallback(monkeypatch) -> None:
     eval_out = await gw.evaluate_turn([{"role": "user", "content": "hi"}])
     assert eval_out.caller_intent is CallerIntent.VAGUE_OR_STALL
     assert eval_out.caller_tone is CallerTone.CALM
+    assert eval_out.evaluation_failed is True
+
+
+async def test_concurrent_finalize_and_duration_webhook_bill_once(
+    sqlite_db: Database,
+) -> None:
+    import asyncio
+
+    finops = SQLiteFinOpsRepo(sqlite_db)
+    memory = SQLiteMemoryRepo(sqlite_db)
+    sessions = SQLiteSessionRepo(sqlite_db, finops_repo=finops, memory_repo=memory)
+
+    caller_id = "browser-race-bill"
+    await sessions.create_session(
+        call_sid="CA-BILL-RACE",
+        caller_id=caller_id,
+        chapter_id="the_broker",
+        client_type="browser_sdk",
+        difficulty="MEDIUM",
+        session_intel_sentence="The red ledger is buried under Pier Nine at midnight.",
+    )
+
+    await asyncio.gather(
+        sessions.finalize_session(
+            "CA-BILL-RACE",
+            call_status="LOST_PATIENCE",
+            duration_sec=100,
+        ),
+        sessions.record_call_duration("CA-BILL-RACE", 100),
+    )
+
+    assert await finops.get_daily_seconds_used(caller_id) == 100

@@ -53,10 +53,37 @@ def clamp01(value: float) -> float:
     return max(0.0, min(1.0, value))
 
 
+def max_turn_bounds(config: DifficultyConfig) -> tuple[float, float, float]:
+    """Return worst-case single-turn (comp_gain, susp_gain, pat_loss) magnitudes."""
+    max_comp_gain = (
+        max(0.0, *(delta[0] for delta in _BASE_DELTAS.values()))
+        * config.compliance_multiplier
+    )
+    max_susp_gain = (
+        max(0.0, *(delta[1] for delta in _BASE_DELTAS.values()))
+        + max(0.0, CONTRADICTION_DELTA[1])
+    ) * config.suspicion_multiplier + max(0.0, DESPERATE_DELTA[1])
+    max_pat_loss = (
+        max(0.0, *(-delta[2] for delta in _BASE_DELTAS.values()))
+        + max(0.0, -CONTRADICTION_DELTA[2])
+        + max(0.0, -DESPERATE_DELTA[2])
+        + config.patience_decay
+    )
+    return max_comp_gain, max_susp_gain, max_pat_loss
+
+
 def calculate_deltas(
     evaluation: EvaluatorOutput, config: DifficultyConfig
 ) -> StateDelta:
     """Translate an evaluator classification into exact state deltas."""
+    if evaluation.evaluation_failed:
+        return StateDelta(
+            compliance=0.0,
+            suspicion=0.0,
+            patience=0.0,
+            leverage_exposed=0.0,
+        )
+
     m_comp = config.compliance_multiplier
     m_susp = config.suspicion_multiplier
 
@@ -222,6 +249,17 @@ def apply_turn(
     config = chapter.difficulty_config(state.difficulty)
     delta = calculate_deltas(evaluation, config)
 
+    if evaluation.evaluation_failed:
+        return state.model_copy(
+            update={
+                "last_intent": None,
+                "last_tone": None,
+                "last_delta": delta,
+                "last_evaluation_failed": True,
+            },
+            deep=True,
+        )
+
     contradiction_detail = (
         evaluation.contradiction_detail.strip()
         if evaluation.contradiction_detail and evaluation.contradiction_detail.strip()
@@ -237,6 +275,10 @@ def apply_turn(
             "caller_lies_detected": state.caller_lies_detected
             + (1 if evaluation.contradiction_detected else 0),
             "last_contradiction_detail": contradiction_detail,
+            "last_intent": evaluation.caller_intent.value,
+            "last_tone": evaluation.caller_tone.value,
+            "last_delta": delta,
+            "last_evaluation_failed": False,
             "memory_flags": merge_memory_flags(
                 state.memory_flags, evaluation.new_memory_flags
             ),

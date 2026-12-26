@@ -24,7 +24,6 @@ class TurnContext:
 
     active_llm_task: asyncio.Task[None] | None = None
     eval_task: asyncio.Task[None] | None = None
-    streamed_buffer: str = ""
     assistant_msg_index: int | None = None
     abort_stream: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -40,14 +39,12 @@ class CallSession:
         state: StateVector,
         client_type: ClientType,
         caller_memory: ReturningCallerContext | None = None,
-        returning_hook: str | None = None,
     ) -> None:
         self.session_id = session_id
         self.chapter = chapter
         self.state = state
         self.client_type = client_type
         self.caller_memory = caller_memory
-        self.returning_hook = returning_hook
         self.conversation_history: list[dict[str, str]] = []
         self.turn_ctx = TurnContext()
 
@@ -113,6 +110,7 @@ class CallSession:
 class SessionRegistry:
     """In-memory call registry enforcing a global concurrency cap."""
 
+    # shortcut: single-process memory state; keep uvicorn at --workers 1.
     def __init__(self, max_concurrent: int = 3) -> None:
         self.max_concurrent = max_concurrent
         self._sessions: dict[str, CallSession] = {}

@@ -27,7 +27,7 @@ from app.application.services.call_session import (
 )
 from app.application.services.timers import AuctionTimer, IdleSilenceWatcher
 from app.domain.models.chapter import ChapterProfile
-from app.domain.models.evaluation import CallerIntent, CallerTone, EvaluatorOutput
+from app.domain.models.evaluation import EvaluatorOutput, failed_evaluation
 from app.domain.models.state import (
     TERMINAL_TACTICS,
     CallStatus,
@@ -39,6 +39,7 @@ from app.domain.models.state import (
 from app.domain.services.psych_engine import (
     apply_turn,
     clamp01,
+    max_turn_bounds,
     merge_memory_flags,
     new_state,
 )
@@ -54,16 +55,6 @@ UI_FAST_WINDOW_SEC = 60
 
 class SessionLimitError(RuntimeError):
     """Raised when the global concurrency cap rejects a new session."""
-
-
-def _neutral_evaluation() -> EvaluatorOutput:
-    return EvaluatorOutput(
-        caller_intent=CallerIntent.VAGUE_OR_STALL,
-        caller_tone=CallerTone.CALM,
-        contradiction_detected=False,
-        contradiction_detail=None,
-        new_memory_flags=[],
-    )
 
 
 LatencyCallback = Callable[[dict[str, Any]], None]
@@ -147,11 +138,9 @@ class TurnOrchestrator:
                 }
             )
 
-        last_lie = (
-            memory.exposed_weaknesses[-1] if memory.exposed_weaknesses else None
+        opening = chapter.resolve_opening_line(
+            difficulty, memory.last_outcome, memory.exposed_weaknesses
         )
-        hook = chapter.returning_hook(memory.last_outcome, last_lie)
-        opening = hook or chapter.difficulty_config(difficulty).opening_line
 
         session = CallSession(
             session_id=session_id,
@@ -159,7 +148,6 @@ class TurnOrchestrator:
             state=state,
             client_type=client_type,
             caller_memory=memory,
-            returning_hook=None,  # already spoken as TwiML welcomeGreeting
         )
         session.last_activity = session.started_at + (len(opening.split()) / 2.5)
         session.conversation_history.append({"role": "assistant", "content": opening})
@@ -178,6 +166,13 @@ class TurnOrchestrator:
         if not await self.registry.register(session):
             raise SessionLimitError("global concurrency cap reached")
         await self.broadcast_state(session)
+        if session.conversation_history:
+            await self.broadcast_transcript(
+                session,
+                role="npc",
+                text=session.conversation_history[0]["content"],
+                tactic=session.state.active_tactic.value,
+            )
         session.timer_task = asyncio.create_task(self._timer_loop(session, sink))
         session.idle_task = asyncio.create_task(self._idle_loop(session, sink))
 
@@ -219,15 +214,16 @@ class TurnOrchestrator:
         session.pending_evals.add(eval_task)
         eval_task.add_done_callback(session.pending_evals.discard)
 
-        win_threshold = session.chapter.difficulty_config(state.difficulty).win_threshold
+        config = session.chapter.difficulty_config(state.difficulty)
+        max_comp_gain, max_susp_gain, max_pat_loss = max_turn_bounds(config)
         near_terminal = (
-            state.compliance >= (win_threshold - 0.22)
-            or state.suspicion >= 0.70
-            or state.patience <= 0.30
+            state.compliance + max_comp_gain >= config.win_threshold
+            or state.suspicion + max_susp_gain >= 1.0
+            or state.patience - max_pat_loss <= 0.0
         )
         if near_terminal:
             with contextlib.suppress(asyncio.TimeoutError, Exception):
-                await asyncio.wait_for(asyncio.shield(eval_task), timeout=0.9)
+                await asyncio.wait_for(asyncio.shield(eval_task), timeout=2.5)
             if session.state.is_terminal and not session.closing:
                 await self.hangup(session, sink)
                 return
@@ -240,9 +236,7 @@ class TurnOrchestrator:
             session.chapter,
             session.conversation_history,
             caller_memory=session.caller_memory,
-            returning_hook=session.returning_hook,
         )
-        session.returning_hook = None
 
         first_token_ms: int | None = None
         try:
@@ -389,7 +383,13 @@ class TurnOrchestrator:
             logger.exception(
                 "Slow-path evaluator failed for %s", session.call_sid
             )
-            evaluation = _neutral_evaluation()
+            evaluation = failed_evaluation()
+        if evaluation.evaluation_failed:
+            await self.broadcast_transcript(
+                session,
+                role="system",
+                text="[EVALUATOR UNAVAILABLE — TURN NOT SCORED]",
+            )
         await self.apply_evaluation(session, eval_turn, evaluation)
 
     async def apply_evaluation(
@@ -451,6 +451,12 @@ class TurnOrchestrator:
             return
 
         await self._send_text(session, sink, line, last=True, lang="multi")
+        await self.broadcast_transcript(
+            session,
+            role="npc",
+            text=line,
+            tactic=session.state.active_tactic.value,
+        )
         await self.broadcast_state(session)
 
     async def hangup(
@@ -645,6 +651,12 @@ class TurnOrchestrator:
                 session.chapter.persona.idle_warning_line,
                 last=True,
                 lang="multi",
+            )
+            await self.broadcast_transcript(
+                session,
+                role="npc",
+                text=session.chapter.persona.idle_warning_line,
+                tactic=session.state.active_tactic.value,
             )
 
         async def on_hangup() -> None:

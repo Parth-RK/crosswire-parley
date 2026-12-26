@@ -72,10 +72,3 @@ def validate_signature_candidates(
         is_valid_signature(url, params, signature, config.twilio_auth_token)
         for url in urls
     )
-
-
-def compute_signature(
-    url: str, params: dict[str, str], auth_token: str
-) -> str:
-    """Helper wrapper around Twilio's own signing algorithm."""
-    return RequestValidator(auth_token).compute_signature(url, params)

@@ -104,10 +104,10 @@ async def twiml(
     )
 
     memory = await memory_repo.get_caller_memory(caller_id, chapter.chapter_id)
-    last_lie = memory.exposed_weaknesses[-1] if memory.exposed_weaknesses else None
-    hook = chapter.returning_hook(memory.last_outcome, last_lie)
     diff_cfg = chapter.difficulty_config(difficulty)
-    greeting = hook or diff_cfg.opening_line
+    greeting = chapter.resolve_opening_line(
+        difficulty, memory.last_outcome, memory.exposed_weaknesses
+    )
     voice = diff_cfg.voice_id or settings.voice_ids[difficulty.value]
 
     xml = build_conversation_relay_twiml(

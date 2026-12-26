@@ -60,7 +60,6 @@ def build_fast_system_prompt(
     chapter: ChapterProfile,
     *,
     caller_memory: Any | None = None,
-    returning_hook: str | None = None,
 ) -> str:
     """Compose the <600-token Fast-path persona prompt from ChapterProfile."""
     tactic_pattern = chapter.tactics[state.active_tactic]
@@ -81,10 +80,6 @@ def build_fast_system_prompt(
     memory = _memory_lines(caller_memory)
     if memory:
         sections.extend(memory)
-    if returning_hook:
-        sections.append(
-            f"RETURNING CALLER HOOK (deliver naturally on this turn): {returning_hook}"
-        )
 
     if state.active_tactic is TacticID.RELEASE_INTEL:
         sections.append(
@@ -120,7 +115,6 @@ def build_fast_messages(
     conversation_history: Iterable[dict[str, str]],
     *,
     caller_memory: Any | None = None,
-    returning_hook: str | None = None,
 ) -> list[dict[str, str]]:
     """Build the Fast-path LiteLLM message list (system + trimmed history)."""
     return [
@@ -130,7 +124,6 @@ def build_fast_messages(
                 state,
                 chapter,
                 caller_memory=caller_memory,
-                returning_hook=returning_hook,
             ),
         },
         *trim_history(conversation_history),

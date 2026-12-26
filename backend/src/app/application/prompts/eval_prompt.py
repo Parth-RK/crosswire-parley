@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
 
 from app.application.prompts.fast_prompt import trim_history
-from app.domain.models.evaluation import EvaluatorOutput
 from app.domain.models.state import StateVector
 
 SLOW_PATH_SYSTEM = """\
@@ -71,8 +69,3 @@ def build_slow_messages(
         {"role": "system", "content": SLOW_PATH_SYSTEM},
         {"role": "user", "content": "\n".join(context)},
     ]
-
-
-def evaluator_json_schema_hint() -> dict[str, Any]:
-    """Return the Pydantic JSON schema (useful for logs / local validation)."""
-    return EvaluatorOutput.model_json_schema()

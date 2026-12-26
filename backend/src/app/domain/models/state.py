@@ -79,6 +79,7 @@ class UIEvent(BaseModel):
     chapter_id: str
     call_sid: str
     turn_count: int
+    time_limit_sec: int = 0
     time_remaining_sec: int
     compliance: float
     suspicion: float
@@ -89,6 +90,11 @@ class UIEvent(BaseModel):
     memory_flags: list[str]
     intel_released: bool
     call_status: CallStatus
+    last_intent: str | None = None
+    last_tone: str | None = None
+    last_delta: StateDelta | None = None
+    contradiction_detail: str | None = None
+    evaluation_failed: bool = False
 
 
 class StateVector(BaseModel):
@@ -112,6 +118,10 @@ class StateVector(BaseModel):
     memory_flags: list[str] = Field(default_factory=list)
     caller_lies_detected: int = Field(default=0, ge=0)
     last_contradiction_detail: str | None = None
+    last_intent: str | None = None
+    last_tone: str | None = None
+    last_delta: StateDelta | None = None
+    last_evaluation_failed: bool = False
     session_intel_sentence: str
     intel_released: bool = False
     call_status: CallStatus = CallStatus.ACTIVE
@@ -135,11 +145,22 @@ class StateVector(BaseModel):
     def to_ui_event(
         self, event: Literal["STATE_UPDATE", "SESSION_ENDED"] = "STATE_UPDATE"
     ) -> UIEvent:
+        rounded_delta = (
+            StateDelta(
+                compliance=round(self.last_delta.compliance, 4),
+                suspicion=round(self.last_delta.suspicion, 4),
+                patience=round(self.last_delta.patience, 4),
+                leverage_exposed=round(self.last_delta.leverage_exposed, 4),
+            )
+            if self.last_delta is not None
+            else None
+        )
         return UIEvent(
             event=event,
             chapter_id=self.chapter_id,
             call_sid=self.call_sid,
             turn_count=self.turn_count,
+            time_limit_sec=self.time_limit_sec,
             time_remaining_sec=self.time_remaining_sec,
             compliance=round(self.compliance, 4),
             suspicion=round(self.suspicion, 4),
@@ -150,4 +171,9 @@ class StateVector(BaseModel):
             memory_flags=list(self.memory_flags),
             intel_released=self.intel_released,
             call_status=self.call_status,
+            last_intent=None if self.last_evaluation_failed else self.last_intent,
+            last_tone=None if self.last_evaluation_failed else self.last_tone,
+            last_delta=rounded_delta,
+            contradiction_detail=self.last_contradiction_detail,
+            evaluation_failed=self.last_evaluation_failed,
         )

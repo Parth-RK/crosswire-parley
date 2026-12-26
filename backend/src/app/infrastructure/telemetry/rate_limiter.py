@@ -11,6 +11,7 @@ from collections.abc import Callable
 class SlidingWindowRateLimiter:
     """Allow at most ``limit`` hits per key inside ``window_sec``."""
 
+    # shortcut: single-process memory state; keep uvicorn at --workers 1.
     def __init__(
         self,
         limit: int,

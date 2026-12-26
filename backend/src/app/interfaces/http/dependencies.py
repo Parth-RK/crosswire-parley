@@ -19,6 +19,7 @@ from app.infrastructure.persistence.sqlite.repositories import (
     SQLiteSessionRepo,
 )
 from app.infrastructure.telemetry.rate_limiter import SlidingWindowRateLimiter
+from app.infrastructure.telemetry.ui_token import UITokenSigner
 from app.infrastructure.twilio.security import (
     http_url_candidates,
     validate_signature_candidates,
@@ -88,6 +89,12 @@ def get_token_issuer(
     container: Annotated[AppContainer, Depends(get_container)],
 ) -> TwilioTokenIssuer:
     return container.token_issuer
+
+
+def get_ui_token_signer(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> UITokenSigner:
+    return container.ui_token_signer
 
 
 async def require_twilio_signature(

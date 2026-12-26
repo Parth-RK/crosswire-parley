@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -220,6 +221,7 @@ class SQLiteSessionRepo:
         self._db = db
         self._finops = finops_repo or SQLiteFinOpsRepo(db)
         self._memory = memory_repo or SQLiteMemoryRepo(db)
+        self._duration_lock = asyncio.Lock()
 
     @staticmethod
     def _row_to_record(row: Any) -> CallSessionRecord:
@@ -326,22 +328,23 @@ class SQLiteSessionRepo:
     async def record_call_duration(self, call_sid: str, duration_sec: int) -> int:
         if duration_sec < 0:
             raise ValueError("duration_sec must be non-negative")
-        session = await self.get_session(call_sid)
-        if session is None:
-            return 0
+        async with self._duration_lock:
+            session = await self.get_session(call_sid)
+            if session is None:
+                return 0
 
-        final_duration = max(session.duration_sec, int(duration_sec))
-        delta = final_duration - session.duration_sec
-        if delta <= 0:
-            return 0
+            final_duration = max(session.duration_sec, int(duration_sec))
+            delta = final_duration - session.duration_sec
+            if delta <= 0:
+                return 0
 
-        await self._db.execute(
-            "UPDATE call_sessions SET duration_sec = ? WHERE call_sid = ?",
-            (final_duration, call_sid),
-        )
-        await self._db.commit()
-        await self._finops.add_daily_seconds(session.caller_id, delta)
-        return delta
+            await self._db.execute(
+                "UPDATE call_sessions SET duration_sec = ? WHERE call_sid = ?",
+                (final_duration, call_sid),
+            )
+            await self._db.commit()
+            await self._finops.add_daily_seconds(session.caller_id, delta)
+            return delta
 
     async def finalize_session(
         self,
@@ -358,35 +361,36 @@ class SQLiteSessionRepo:
             if isinstance(final_state, str)
             else json.dumps(final_state or {})
         )
-        existing = await self.get_session(call_sid)
-        previous_duration = existing.duration_sec if existing else 0
-        final_duration = max(previous_duration, int(duration_sec))
+        async with self._duration_lock:
+            existing = await self.get_session(call_sid)
+            previous_duration = existing.duration_sec if existing else 0
+            final_duration = max(previous_duration, int(duration_sec))
 
-        await self._db.execute(
-            """
-            UPDATE call_sessions
-               SET call_status = ?,
-                   final_state_json = ?,
-                   duration_sec = ?,
-                   intel_released = COALESCE(?, intel_released),
-                   intel_verified = COALESCE(?, intel_verified),
-                   ended_at = datetime('now')
-             WHERE call_sid = ?
-            """,
-            (
-                call_status,
-                final_state_json,
-                final_duration,
-                None if intel_released is None else int(intel_released),
-                None if intel_verified is None else int(intel_verified),
-                call_sid,
-            ),
-        )
-        await self._db.commit()
+            await self._db.execute(
+                """
+                UPDATE call_sessions
+                   SET call_status = ?,
+                       final_state_json = ?,
+                       duration_sec = ?,
+                       intel_released = COALESCE(?, intel_released),
+                       intel_verified = COALESCE(?, intel_verified),
+                       ended_at = datetime('now')
+                 WHERE call_sid = ?
+                """,
+                (
+                    call_status,
+                    final_state_json,
+                    final_duration,
+                    None if intel_released is None else int(intel_released),
+                    None if intel_verified is None else int(intel_verified),
+                    call_sid,
+                ),
+            )
+            await self._db.commit()
 
-        delta = final_duration - previous_duration
-        if existing is not None and delta > 0:
-            await self._finops.add_daily_seconds(existing.caller_id, delta)
+            delta = final_duration - previous_duration
+            if existing is not None and delta > 0:
+                await self._finops.add_daily_seconds(existing.caller_id, delta)
 
 
 class SQLiteFlagRepo:
