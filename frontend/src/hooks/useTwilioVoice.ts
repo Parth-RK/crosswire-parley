@@ -59,18 +59,14 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
   }, []);
 
   useEffect(() => {
-    sessionEpochRef.current += 1;
-    teardown();
     setUiToken(null);
     setError(null);
     setStatus("idle");
-  }, [callerId, teardown]);
-
-  useEffect(() => {
     return () => {
+      sessionEpochRef.current += 1;
       teardown();
     };
-  }, [teardown]);
+  }, [callerId, teardown]);
 
   const start = useCallback(
     async (difficulty: Difficulty, chapterId: string) => {

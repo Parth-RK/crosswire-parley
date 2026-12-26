@@ -38,7 +38,10 @@ function shortIdentity(value: string): string {
   return `${value.slice(0, 14)}…${value.slice(-10)}`;
 }
 
-function callStatusLabel(status: CallStatus | undefined): string {
+function callStatusLabel(
+  status: CallStatus | undefined,
+  rivalLabel: string,
+): string {
   if (!status) return "STANDBY";
   switch (status) {
     case "ACTIVE":
@@ -50,7 +53,7 @@ function callStatusLabel(status: CallStatus | undefined): string {
     case "LOST_PATIENCE":
       return "PATIENCE TERMINATED";
     case "LOST_SOLD_TO_RIVAL":
-      return "OUTBID BY LINE TWO";
+      return `OUTBID BY ${rivalLabel.toUpperCase()}`;
     default:
       return titleCase(status);
   }
@@ -68,7 +71,7 @@ export default function App() {
     retry: retryChapters,
   } = useChapters();
   const { health, error: healthError } = useHealth();
-  const [difficulty, setDifficulty] = useState<Difficulty>("MEDIUM");
+  const [difficulty, setDifficulty] = useState<Difficulty | null>(null);
   const [dossier, setDossier] = useState<VerifyIntelResult | null>(null);
   const [sessionStatus, setSessionStatus] =
     useState<SessionStatusResponse | null>(null);
@@ -85,7 +88,7 @@ export default function App() {
   useEffect(() => {
     if (!activeChapter) return;
     setDifficulty((current) =>
-      activeChapter.difficulties[current]
+      current && activeChapter.difficulties[current]
         ? current
         : activeChapter.default_difficulty,
     );
@@ -139,7 +142,15 @@ export default function App() {
       ? "ended"
       : "standby";
 
-  const tierMeta = activeChapter?.difficulties[difficulty] ?? null;
+  const selectedDifficulty: Difficulty | null = activeChapter
+    ? difficulty && activeChapter.difficulties[difficulty]
+      ? difficulty
+      : activeChapter.default_difficulty
+    : null;
+  const tierMeta =
+    activeChapter && selectedDifficulty
+      ? activeChapter.difficulties[selectedDifficulty]
+      : null;
   const effectiveTotalSeconds =
     activeState && activeState.time_limit_sec > 0
       ? activeState.time_limit_sec
@@ -155,10 +166,10 @@ export default function App() {
   const unlocked = unlockedFromLive || unlockedFromHistory;
 
   const handleStart = useCallback(async () => {
-    if (!activeChapterId) return;
+    if (!activeChapterId || !selectedDifficulty) return;
     setDossier(null);
-    await voice.start(difficulty, activeChapterId);
-  }, [difficulty, activeChapterId, voice]);
+    await voice.start(selectedDifficulty, activeChapterId);
+  }, [selectedDifficulty, activeChapterId, voice]);
 
   const handleNewIdentity = useCallback(() => {
     if (busy) return;
@@ -265,7 +276,7 @@ export default function App() {
 
                   <div className="space-y-4 px-4 py-4">
                     <DifficultySelector
-                      value={difficulty}
+                      value={selectedDifficulty ?? activeChapter.default_difficulty}
                       difficulties={activeChapter.difficulties}
                       onChange={setDifficulty}
                       disabled={busy}
@@ -309,6 +320,7 @@ export default function App() {
                               (unlockedFromHistory
                                 ? sessionStatus?.call_status
                                 : undefined),
+                            activeChapter.rival_label,
                           )}
                         </span>
                       </div>
@@ -345,7 +357,10 @@ export default function App() {
                       activeState.call_status !== "ACTIVE" && (
                         <div className="flex items-center gap-2 border border-alert/40 bg-alert/10 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.16em] text-alert">
                           <ShieldAlert className="h-4 w-4" />
-                          {callStatusLabel(activeState.call_status)}
+                          {callStatusLabel(
+                            activeState.call_status,
+                            activeChapter.rival_label,
+                          )}
                         </div>
                       )}
                   </div>
@@ -388,7 +403,7 @@ export default function App() {
                   seconds={activeState?.time_remaining_sec}
                   totalSeconds={effectiveTotalSeconds}
                   running={isLive}
-                  connected={socket.connected}
+                  socketStatus={socket.status}
                   modeLabel={modeLabel}
                   callStatus={activeState?.call_status}
                   npcCodename={activeChapter.npc_codename}

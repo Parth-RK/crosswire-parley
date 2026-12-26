@@ -21,6 +21,7 @@ export function useHealth() {
       setError(null);
     } catch (caught) {
       if (controller.signal.aborted || abortRef.current !== controller) return;
+      setHealth(null);
       setError(caught instanceof Error ? caught.message : String(caught));
     }
   }, []);
@@ -36,5 +37,5 @@ export function useHealth() {
     };
   }, [refresh]);
 
-  return { health, error, refresh };
+  return { health, error };
 }

@@ -14,7 +14,6 @@ const WS_POLICY_VIOLATION = 1008;
 export interface BrokerSocket {
   state: BrokerState | null;
   transcript: TranscriptEntry[];
-  connected: boolean;
   status: SocketStatus;
   authError: string | null;
   reconnectCount: number;
@@ -38,7 +37,6 @@ export function useBrokerSocket(
 ): BrokerSocket {
   const [state, setState] = useState<BrokerState | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
-  const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<SocketStatus>("standby");
   const [authError, setAuthError] = useState<string | null>(null);
   const [reconnectCount, setReconnectCount] = useState(0);
@@ -68,7 +66,6 @@ export function useBrokerSocket(
     socket.onopen = () => {
       if (socketRef.current !== socket) return;
       attemptRef.current = 0;
-      setConnected(true);
       setStatus("live");
       setAuthError(null);
     };
@@ -114,7 +111,6 @@ export function useBrokerSocket(
 
     socket.onclose = (event: CloseEvent) => {
       if (socketRef.current !== socket) return;
-      setConnected(false);
       socketRef.current = null;
       if (closedByUsRef.current) return;
 
@@ -142,7 +138,6 @@ export function useBrokerSocket(
     setAuthError(null);
 
     if (!enabled || !callerId || !uiToken) {
-      setConnected(false);
       setStatus("standby");
       return;
     }
@@ -158,9 +153,8 @@ export function useBrokerSocket(
       const current = socketRef.current;
       socketRef.current = null;
       current?.close();
-      setConnected(false);
     };
   }, [callerId, uiToken, enabled, connect]);
 
-  return { state, transcript, connected, status, authError, reconnectCount };
+  return { state, transcript, status, authError, reconnectCount };
 }

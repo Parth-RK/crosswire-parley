@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlarmClock, Hourglass, Radio } from "lucide-react";
 
 import { formatDuration } from "../../services/format";
-import type { CallStatus } from "../../types/broker";
+import type { CallStatus, SocketStatus } from "../../types/broker";
 
 const RADIUS = 44;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
@@ -11,7 +11,7 @@ interface AuctionTimerProps {
   seconds: number | undefined;
   totalSeconds: number;
   running: boolean;
-  connected: boolean;
+  socketStatus: SocketStatus;
   modeLabel: string;
   callStatus: CallStatus | undefined;
   npcCodename: string;
@@ -42,7 +42,7 @@ export function AuctionTimer({
   seconds,
   totalSeconds,
   running,
-  connected,
+  socketStatus,
   modeLabel,
   callStatus,
   npcCodename,
@@ -100,14 +100,32 @@ export function AuctionTimer({
         </div>
         <div className="flex items-center gap-2">
           <Radio
-            className={`h-3 w-3 ${connected ? "text-crt" : "text-alert"}`}
+            className={`h-3 w-3 ${
+              socketStatus === "live"
+                ? "text-crt"
+                : socketStatus === "auth-error"
+                  ? "text-alert"
+                  : socketStatus === "connecting" || socketStatus === "retrying"
+                    ? "text-gold"
+                    : "text-noir-500"
+            }`}
           />
           <span
             className={`font-mono text-[10px] uppercase tracking-[0.18em] ${
-              connected ? "text-noir-500" : "text-alert"
+              socketStatus === "auth-error"
+                ? "text-alert"
+                : socketStatus === "connecting" || socketStatus === "retrying"
+                  ? "text-gold"
+                  : "text-noir-500"
             }`}
           >
-            {connected ? "sync" : "signal lost"}
+            {socketStatus === "live"
+              ? "sync"
+              : socketStatus === "auth-error"
+                ? "auth error"
+                : socketStatus === "connecting" || socketStatus === "retrying"
+                  ? "retrying"
+                  : "standby"}
           </span>
         </div>
       </div>
