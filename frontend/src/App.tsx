@@ -116,7 +116,13 @@ export default function App() {
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setSessionStatus(null);
+          setSessionStatus((prev) =>
+            prev &&
+            prev.caller_id === callerId &&
+            prev.chapter_id === activeChapterId
+              ? prev
+              : null,
+          );
         }
       });
     return () => {
@@ -187,12 +193,12 @@ export default function App() {
 
   const handleEscalate = useCallback(
     async (nextTier: Difficulty) => {
-      if (!activeChapterId) return;
+      if (!activeChapterId || busy) return;
       setDifficulty(nextTier);
       setDossier(null);
       await voice.start(nextTier, activeChapterId);
     },
-    [activeChapterId, voice],
+    [activeChapterId, busy, voice],
   );
 
   const visibleTranscript = activeState ? socket.transcript : [];
@@ -525,7 +531,7 @@ export default function App() {
         result={dossier}
         tactics={activeChapter?.tactics ?? {}}
         onClose={() => setDossier(null)}
-        onEscalate={handleEscalate}
+        onEscalate={busy ? undefined : handleEscalate}
       />
     </div>
   );

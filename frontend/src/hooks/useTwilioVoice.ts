@@ -33,7 +33,10 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
   const [error, setError] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [callSid, setCallSid] = useState<string | null>(null);
-  const [uiToken, setUiToken] = useState<string | null>(null);
+  const [uiTokenState, setUiTokenState] = useState<{
+    callerId: string;
+    token: string;
+  } | null>(null);
 
   const deviceRef = useRef<Device | null>(null);
   const callRef = useRef<Call | null>(null);
@@ -59,7 +62,7 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
   }, []);
 
   useEffect(() => {
-    setUiToken(null);
+    setUiTokenState(null);
     setError(null);
     setStatus("idle");
     return () => {
@@ -72,7 +75,7 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
     async (difficulty: Difficulty, chapterId: string) => {
       const epoch = ++sessionEpochRef.current;
       setError(null);
-      setUiToken(null);
+      setUiTokenState(null);
       teardown();
 
       try {
@@ -80,7 +83,7 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
         const issued = await fetchVoiceToken(callerId);
         if (sessionEpochRef.current !== epoch) return;
 
-        setUiToken(issued.ui_token);
+        setUiTokenState({ callerId, token: issued.ui_token });
 
         const device = new Device(issued.token, { logLevel: 1 });
         deviceRef.current = device;
@@ -141,6 +144,7 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
         }
       } catch (caught) {
         if (sessionEpochRef.current !== epoch) return;
+        setUiTokenState(null);
         setError(errorMessage(caught));
         setStatus("error");
         teardown();
@@ -174,7 +178,7 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
     error,
     isMuted,
     callSid,
-    uiToken,
+    uiToken: uiTokenState?.callerId === callerId ? uiTokenState.token : null,
     start,
     hangup,
     toggleMute,
