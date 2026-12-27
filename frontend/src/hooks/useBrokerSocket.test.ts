@@ -164,4 +164,55 @@ describe("useBrokerSocket", () => {
     expect(result.current.isEvaluating).toBe(false);
     expect(result.current.lastActivityAt).toBeNull();
   });
+
+  it("ignores timer ticks with unchanged state and clears isEvaluating via timeout fallback on zero-delta turns", () => {
+    const baseState = {
+      event: "STATE_UPDATE",
+      chapter_id: "chapter_alpha",
+      call_sid: "CA123",
+      turn_count: 1,
+      time_limit_sec: 240,
+      time_remaining_sec: 55,
+      compliance: 0.35,
+      suspicion: 0.25,
+      patience: 0.8,
+      leverage_exposed: 0.1,
+      active_tactic: "MIRRORING",
+      caller_lies_detected: 0,
+      memory_flags: [],
+      intel_released: false,
+      call_status: "ACTIVE",
+      last_intent: "leverage",
+      last_tone: "calm",
+      last_delta: null,
+      contradiction_detail: null,
+      evaluation_failed: false,
+    };
+
+    const { result } = renderHook(() => useBrokerSocket("caller-1", "tok-ok"));
+    const ws = FakeWebSocket.instances[0];
+
+    act(() => {
+      ws.emitOpen();
+      ws.emitMessage(baseState);
+      ws.emitMessage({
+        event: "TRANSCRIPT",
+        role: "caller",
+        text: "Still here.",
+      });
+    });
+    expect(result.current.isEvaluating).toBe(true);
+
+    // Timer tick carries bumped turn_count before the evaluator modifies meters.
+    act(() => {
+      ws.emitMessage({ ...baseState, turn_count: 2, time_remaining_sec: 54 });
+    });
+    expect(result.current.isEvaluating).toBe(true);
+
+    // Fallback clears Evaluating Turn if an evaluation genuinely changes no state fields.
+    act(() => {
+      vi.advanceTimersByTime(6_000);
+    });
+    expect(result.current.isEvaluating).toBe(false);
+  });
 });

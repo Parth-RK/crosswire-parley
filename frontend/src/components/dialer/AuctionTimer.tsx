@@ -52,24 +52,21 @@ export function AuctionTimer({
   const [remaining, setRemaining] = useState(fallback);
   const [announcement, setAnnouncement] = useState("");
   const announcedRef = useRef<"none" | "warning" | "critical">("none");
+  const active = running && (!callStatus || callStatus === "ACTIVE");
 
   useEffect(() => {
     setRemaining(Math.min(totalSeconds, Math.max(0, seconds ?? totalSeconds)));
   }, [seconds, totalSeconds]);
 
   useEffect(() => {
-    if (!running) {
-      announcedRef.current = "none";
-      setAnnouncement("");
-      return;
-    }
+    if (!active) return;
     const id = window.setInterval(() => {
       setRemaining((current) => Math.max(0, current - 1));
     }, 1000);
     return () => {
       window.clearInterval(id);
     };
-  }, [running]);
+  }, [active]);
 
   const progress = useMemo(() => {
     if (totalSeconds <= 0) return 0;
@@ -80,17 +77,28 @@ export function AuctionTimer({
   const warning = remaining < 120;
 
   useEffect(() => {
-    if (!running) return;
+    if (!active) {
+      announcedRef.current = "none";
+      setAnnouncement("");
+      return;
+    }
+    if (!warning) {
+      announcedRef.current = "none";
+      setAnnouncement("");
+      return;
+    }
     if (critical && announcedRef.current !== "critical") {
       announcedRef.current = "critical";
       setAnnouncement(
         `Warning: under one minute remaining. ${rivalLabel} is moving.`,
       );
-    } else if (warning && !critical && announcedRef.current === "none") {
+    } else if (!critical && announcedRef.current === "none") {
       announcedRef.current = "warning";
       setAnnouncement("Under two minutes remaining on the auction clock.");
+    } else if (!critical && announcedRef.current === "critical") {
+      announcedRef.current = "warning";
     }
-  }, [running, warning, critical, rivalLabel]);
+  }, [active, warning, critical, rivalLabel]);
 
   const ringClass = critical
     ? "stroke-alert"
@@ -107,7 +115,7 @@ export function AuctionTimer({
   return (
     <section
       className={`relative overflow-hidden border bg-noir-900/80 ${
-        critical && running
+        critical && active
           ? "animate-pulse-red border-alert/60"
           : "border-noir-600"
       }`}
@@ -177,7 +185,7 @@ export function AuctionTimer({
               cy="50"
               r={RADIUS}
               className={`fill-none ${ringClass} transition-all duration-700 ease-linear ${
-                critical && running ? "animate-pulse" : ""
+                critical && active ? "animate-pulse" : ""
               }`}
               strokeWidth="6"
               strokeLinecap="square"

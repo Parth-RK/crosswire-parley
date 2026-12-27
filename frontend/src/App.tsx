@@ -133,6 +133,7 @@ export default function App() {
   const socket = useBrokerSocket(callerId, voice.uiToken);
   const wiretapRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const pendingDifficultyRef = useRef<Difficulty | null>(null);
   const [liveStartedAt, setLiveStartedAt] = useState<number | null>(null);
   const [isIdleWarning, setIsIdleWarning] = useState(false);
 
@@ -165,6 +166,7 @@ export default function App() {
         : activeChapter.default_difficulty,
     );
     setCallDifficulty(null);
+    pendingDifficultyRef.current = null;
     setDossier(null);
   }, [activeChapterId, activeChapter]);
 
@@ -174,6 +176,12 @@ export default function App() {
     socket.state.chapter_id === activeChapterId
       ? socket.state
       : null;
+
+  useEffect(() => {
+    if (!activeState?.call_sid || !pendingDifficultyRef.current) return;
+    setCallDifficulty(pendingDifficultyRef.current);
+    pendingDifficultyRef.current = null;
+  }, [activeState?.call_sid]);
 
   const visibleTranscript = activeState ? socket.transcript : [];
   const lastTranscriptId =
@@ -288,7 +296,7 @@ export default function App() {
 
   const handleStart = useCallback(async () => {
     if (!activeChapterId || !selectedDifficulty) return;
-    setCallDifficulty(selectedDifficulty);
+    pendingDifficultyRef.current = selectedDifficulty;
     setDossier(null);
     await voice.start(selectedDifficulty, activeChapterId);
   }, [selectedDifficulty, activeChapterId, voice]);
@@ -296,6 +304,7 @@ export default function App() {
   const handleNewIdentity = useCallback(() => {
     if (busy) return;
     setCallDifficulty(null);
+    pendingDifficultyRef.current = null;
     setDossier(null);
     setSessionStatus(null);
     rotateCallerId();
@@ -312,7 +321,7 @@ export default function App() {
     async (nextTier: Difficulty) => {
       if (!activeChapterId || busy) return;
       setDifficulty(nextTier);
-      setCallDifficulty(nextTier);
+      pendingDifficultyRef.current = nextTier;
       setDossier(null);
       await voice.start(nextTier, activeChapterId);
     },
@@ -612,7 +621,6 @@ export default function App() {
                     ref={wiretapRef}
                     onScroll={handleWiretapScroll}
                     role="log"
-                    aria-live="polite"
                     aria-label="Wiretap transcript log"
                     className="h-64 space-y-2 overflow-y-auto px-4 py-3 font-mono text-xs leading-relaxed sm:h-72"
                   >

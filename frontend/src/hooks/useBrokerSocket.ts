@@ -10,6 +10,23 @@ import type {
 const MAX_RECONNECT_DELAY_MS = 8_000;
 const MAX_TRANSCRIPT_ITEMS = 50;
 const WS_POLICY_VIOLATION = 1008;
+// shortcut: backend UIEvent lacks an eval_seq; cap Evaluating Turn fallback until eval_seq is added.
+const EVAL_INDICATOR_TIMEOUT_MS = 6_000;
+
+function stateEvalSignature(s: BrokerState): string {
+  return [
+    s.compliance.toFixed(4),
+    s.suspicion.toFixed(4),
+    s.patience.toFixed(4),
+    s.leverage_exposed.toFixed(4),
+    s.active_tactic,
+    s.last_intent ?? "",
+    s.last_tone ?? "",
+    s.caller_lies_detected,
+    s.memory_flags.length,
+    s.call_status,
+  ].join("|");
+}
 
 export interface BrokerSocket {
   state: BrokerState | null;
@@ -52,17 +69,30 @@ export function useBrokerSocket(
   const lastCallSidRef = useRef<string | null>(null);
   const entryCounterRef = useRef(0);
   const latestTurnRef = useRef(0);
+  const latestStateSigRef = useRef("");
   const evalBaselineTurnRef = useRef<number | null>(null);
+  const evalBaselineSigRef = useRef<string | null>(null);
+  const evalTimeoutRef = useRef<number | null>(null);
+
+  const clearEvaluating = useCallback(() => {
+    evalBaselineTurnRef.current = null;
+    evalBaselineSigRef.current = null;
+    if (evalTimeoutRef.current !== null) {
+      window.clearTimeout(evalTimeoutRef.current);
+      evalTimeoutRef.current = null;
+    }
+    setIsEvaluating(false);
+  }, []);
 
   useEffect(() => {
     lastCallSidRef.current = null;
     latestTurnRef.current = 0;
-    evalBaselineTurnRef.current = null;
+    latestStateSigRef.current = "";
+    clearEvaluating();
     setState(null);
     setTranscript([]);
-    setIsEvaluating(false);
     setLastActivityAt(null);
-  }, [callerId]);
+  }, [callerId, clearEvaluating]);
 
   const connect = useCallback(() => {
     if (!enabled || !callerId || !uiToken) return;
@@ -97,20 +127,24 @@ export function useBrokerSocket(
             lastCallSidRef.current !== payload.call_sid
           ) {
             setTranscript([]);
-            evalBaselineTurnRef.current = null;
-            setIsEvaluating(false);
+            clearEvaluating();
             setLastActivityAt(null);
           }
           lastCallSidRef.current = payload.call_sid;
           latestTurnRef.current = payload.turn_count;
+          const nextSig = stateEvalSignature(payload);
+          latestStateSigRef.current = nextSig;
+          // Ignore timer ticks that carry the bumped turn_count before the slow evaluator changes state.
+          const evalChanged =
+            evalBaselineTurnRef.current !== null &&
+            payload.turn_count > evalBaselineTurnRef.current &&
+            nextSig !== evalBaselineSigRef.current;
           if (
             payload.event === "SESSION_ENDED" ||
             payload.evaluation_failed ||
-            (evalBaselineTurnRef.current !== null &&
-              payload.turn_count > evalBaselineTurnRef.current)
+            evalChanged
           ) {
-            evalBaselineTurnRef.current = null;
-            setIsEvaluating(false);
+            clearEvaluating();
           }
           setState(payload);
         } else if (payload.event === "TRANSCRIPT" && payload.text) {
@@ -126,6 +160,14 @@ export function useBrokerSocket(
           };
           if (role === "caller") {
             evalBaselineTurnRef.current = latestTurnRef.current;
+            evalBaselineSigRef.current = latestStateSigRef.current;
+            if (evalTimeoutRef.current !== null) {
+              window.clearTimeout(evalTimeoutRef.current);
+            }
+            evalTimeoutRef.current = window.setTimeout(
+              clearEvaluating,
+              EVAL_INDICATOR_TIMEOUT_MS,
+            );
             setIsEvaluating(true);
             setLastActivityAt(now);
           } else if (role === "npc") {
@@ -151,7 +193,7 @@ export function useBrokerSocket(
       if (event.code === WS_POLICY_VIOLATION) {
         setStatus("auth-error");
         setAuthError("State stream token rejected or expired.");
-        setIsEvaluating(false);
+        clearEvaluating();
         return;
       }
 
@@ -164,7 +206,7 @@ export function useBrokerSocket(
       setStatus("retrying");
       retryRef.current = window.setTimeout(connect, delay);
     };
-  }, [callerId, uiToken, enabled]);
+  }, [callerId, uiToken, enabled, clearEvaluating]);
 
   useEffect(() => {
     closedByUsRef.current = false;
@@ -174,7 +216,7 @@ export function useBrokerSocket(
 
     if (!enabled || !callerId || !uiToken) {
       setStatus("standby");
-      setIsEvaluating(false);
+      clearEvaluating();
       setLastActivityAt(null);
       return;
     }
@@ -187,11 +229,15 @@ export function useBrokerSocket(
         window.clearTimeout(retryRef.current);
         retryRef.current = null;
       }
+      if (evalTimeoutRef.current !== null) {
+        window.clearTimeout(evalTimeoutRef.current);
+        evalTimeoutRef.current = null;
+      }
       const current = socketRef.current;
       socketRef.current = null;
       current?.close();
     };
-  }, [callerId, uiToken, enabled, connect]);
+  }, [callerId, uiToken, enabled, connect, clearEvaluating]);
 
   return {
     state,
