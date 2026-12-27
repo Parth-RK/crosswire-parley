@@ -1,6 +1,6 @@
 # Crosswire Parley
 
-A chapter-driven psychological-negotiation engine for real-time voice NPCs, built on **Twilio ConversationRelay**, **FastAPI**, **LiteLLM**, **SQLite WAL**, and **React/Vite** using Clean Architecture (Hexagonal / Ports & Adapters).
+A chapter-driven psychological-negotiation engine for real-time voice NPCs, built on **Twilio ConversationRelay**, **FastAPI**, **LiteLLM**, **SQLite WAL**, and **React/Vite** using Clean Architecture (Hexagonal / Ports & Adapters). #portfolio8
 
 New playable encounters are validated JSON files in [`chapters/`](chapters/README.md).
 
