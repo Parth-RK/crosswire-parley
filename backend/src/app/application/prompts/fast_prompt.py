@@ -12,6 +12,7 @@ SPEAKING_CONSTRAINTS = """\
 SPEAKING RULES (strict):
 - {language_rule}
 - One or two short spoken sentences, under 25 words total.
+- React directly to the caller's exact words and never repeat a question or phrase you already said.
 - Never use markdown, bullets, emojis, stage directions, or brackets.
 - Never use SSML or XML tags.
 - Never say you are an AI, model, or assistant.
