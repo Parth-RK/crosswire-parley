@@ -11,10 +11,12 @@ from app.application.ports.chapters import ChapterCatalog
 from app.application.services.call_session import SessionRegistry
 from app.application.services.finops_guard import FinOpsGuard
 from app.application.services.story_resolver import GenerateStoryService, StoryResolver
+from app.application.services.turn_orchestrator import TurnOrchestrator
 from app.application.services.verify_artifact import VerifyArtifactService
 from app.bootstrap.config import Settings
 from app.bootstrap.container import AppContainer
 from app.infrastructure.persistence.sqlite.repositories import (
+    SQLiteDealSettlementRepo,
     SQLiteFinOpsRepo,
     SQLiteFlagRepo,
     SQLiteMemoryRepo,
@@ -110,6 +112,18 @@ def get_flag_repo(
     container: Annotated[AppContainer, Depends(get_container)],
 ) -> SQLiteFlagRepo:
     return container.flag_repo
+
+
+def get_deal_repo(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> SQLiteDealSettlementRepo:
+    return container.deal_repo
+
+
+def get_orchestrator(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> TurnOrchestrator:
+    return container.orchestrator
 
 
 def get_registry(

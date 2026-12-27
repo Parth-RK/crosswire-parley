@@ -11,7 +11,7 @@ from typing import Any, Self
 import aiosqlite
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _MEMORY_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("wins", "INTEGER NOT NULL DEFAULT 0"),

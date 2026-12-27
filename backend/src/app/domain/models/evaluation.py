@@ -94,6 +94,17 @@ class CallerIdentityClaim(BaseModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+class OfferExtraction(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    amount_raw: float | None = Field(default=None, ge=0.0)
+    unit: Literal["none", "usd", "k", "m", "lakh", "crore", "eur", "gbp", "inr"] = "none"
+    multiplier_phrase: Literal["none", "double", "triple", "match", "split"] = "none"
+    payment_rail: Literal["none", "wire", "escrow", "crypto", "cash"] = "none"
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    asr_ambiguous: bool = False
+
+
 class EvaluatorOutput(BaseModel):
     """Structured JSON analysis returned by the Slow path evaluator."""
 
@@ -110,6 +121,9 @@ class EvaluatorOutput(BaseModel):
     private_read: str = Field(default="", max_length=160)
     probe_target: str = Field(default="", max_length=120)
     caller_identity_claim: CallerIdentityClaim = Field(default_factory=CallerIdentityClaim)
+    offer_extraction: OfferExtraction = Field(default_factory=OfferExtraction)
+    claimed_payment_sent: bool = False
+    escrow_pin_spoken: str | None = Field(default=None, max_length=8)
     last_intel_request: bool = False
     follow_up_status: Literal["none", "worked", "failed", "deflected", "needs_more"] = "none"
     evaluation_failed: bool = False

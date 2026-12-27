@@ -10,6 +10,7 @@ from typing import Any
 from app.application.ports.repositories import (
     CallerRelationshipRecord,
     CallSessionRecord,
+    DealSettlementRecord,
 )
 from app.domain.models.state import (
     Difficulty,
@@ -817,3 +818,53 @@ class SQLiteCustomStoryRepo:
                 (story_id, caller_id, now_iso),
             )
             return str(row["story_json"]) if row else None
+
+
+class SQLiteDealSettlementRepo:
+    """Idempotent escrow settlement audit log."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    async def get_by_idempotency_key(
+        self, call_sid: str, idempotency_key: str
+    ) -> DealSettlementRecord | None:
+        async with self._db.read():
+            row = await self._db.fetchone(
+                """
+                SELECT call_sid, caller_id, idempotency_key, amount_usd, rail, escrow_ref, status
+                  FROM deal_settlements
+                 WHERE call_sid = ? AND idempotency_key = ?
+                """,
+                (call_sid, idempotency_key),
+            )
+            if not row:
+                return None
+            return DealSettlementRecord(
+                call_sid=row["call_sid"],
+                caller_id=row["caller_id"],
+                idempotency_key=row["idempotency_key"],
+                amount_usd=int(row["amount_usd"]),
+                rail=row["rail"],
+                escrow_ref=row["escrow_ref"],
+                status=row["status"],
+            )
+
+    async def record_settlement(self, record: DealSettlementRecord) -> None:
+        async with self._db.transaction():
+            await self._db.execute(
+                """
+                INSERT INTO deal_settlements (
+                    call_sid, caller_id, idempotency_key, amount_usd, rail, escrow_ref, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.call_sid,
+                    record.caller_id,
+                    record.idempotency_key,
+                    record.amount_usd,
+                    record.rail,
+                    record.escrow_ref,
+                    record.status,
+                ),
+            )

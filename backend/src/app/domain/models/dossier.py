@@ -25,3 +25,6 @@ class PsychologicalDossier(BaseModel):
     consequence_stamp: str = ""
     epilogue: str = ""
     next_hook: str = ""
+    settled_price_usd: int | None = None
+    deal_efficiency_pct: float | None = None
+    deal_grade: str | None = None

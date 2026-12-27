@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.domain.models.state import Difficulty, TacticID
 
@@ -50,6 +50,20 @@ class TierStoryOverlay(BaseModel):
     opening_line: str = Field(default="", max_length=280)
 
 
+class StoryEconomics(BaseModel):
+    """Grounded VOI pricing parameters for a StoryPack (server-side source of truth)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    currency: str = Field(default="USD", max_length=8)
+    exposure_usd: int = Field(gt=0, le=100_000_000)
+    lead_scope_share: float = Field(default=0.35, ge=0.05, le=1.0)
+    p_actionable: float = Field(default=0.55, ge=0.10, le=1.0)
+    net_recovery_factor: float = Field(default=0.85, ge=0.20, le=1.0)
+    broker_fee_rate: float = Field(default=0.16, ge=0.05, le=0.35)
+    basis_note: str = Field(default="", max_length=160)
+
+
 class StoryPack(BaseModel):
     """Unified runtime plot contract shared by preset stories and custom generated plots."""
 
@@ -57,6 +71,7 @@ class StoryPack(BaseModel):
     source: Literal["preset", "custom"] = "preset"
     title: str = Field(min_length=1, max_length=64)
     brief: StoryBrief
+    economics: StoryEconomics | None = None
     tier_overlays: dict[Difficulty, TierStoryOverlay] = Field(default_factory=dict)
     loss_fallout: dict[str, str] = Field(default_factory=dict)
     returning_hooks: dict[str, str] = Field(default_factory=dict)
@@ -156,6 +171,7 @@ class PersonaConfig(BaseModel):
     callback_hooks: dict[str, str] = Field(default_factory=dict)
     name_ask_hint: str = ""
     repeat_intel_refusal_hint: str = ""
+    deal_refusal_hints: dict[str, str] = Field(default_factory=dict)
     voice_traits: list[str] = Field(default_factory=list)
     banned_phrases: list[str] = Field(default_factory=list)
     social_rules: list[str] = Field(default_factory=list)

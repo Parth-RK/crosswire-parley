@@ -92,3 +92,17 @@ CREATE TABLE IF NOT EXISTS custom_stories (
 
 CREATE INDEX IF NOT EXISTS idx_custom_stories_owner
     ON custom_stories(caller_id, chapter_id, expires_at);
+
+-- 7. Authenticated deal settlement ledger (idempotent escrow holds)
+CREATE TABLE IF NOT EXISTS deal_settlements (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    call_sid        TEXT NOT NULL,
+    caller_id       TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    amount_usd      INTEGER NOT NULL,
+    rail            TEXT NOT NULL,
+    escrow_ref      TEXT NOT NULL,
+    status          TEXT NOT NULL,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(call_sid, idempotency_key)
+);

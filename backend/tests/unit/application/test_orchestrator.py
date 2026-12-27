@@ -231,7 +231,10 @@ async def test_near_terminal_turn_skips_fast_stream_and_masks_wiretap(
     )
     win_threshold = broker_profile.difficulty_config(Difficulty.EASY).win_threshold
     session.state = session.state.model_copy(
-        update={"compliance": win_threshold - 0.10}
+        update={
+            "compliance": win_threshold - 0.10,
+            "settlement_status": "PAYMENT_VERIFIED",
+        }
     )
     sink = InMemoryRelaySink()
     await orchestrator.process_turn(session, sink, "Wire is ready if you move now.")
@@ -368,7 +371,12 @@ async def test_easy_strong_leverage_jump_waits_for_eval_and_skips_double_reply(
     )
     # 0.50 is 0.25 below win_threshold (0.75), outside the old 0.22 gate,
     # but EASY STRONG_LEVERAGE adds +0.28 in a single turn.
-    session.state = session.state.model_copy(update={"compliance": 0.50})
+    session.state = session.state.model_copy(
+        update={
+            "compliance": 0.50,
+            "settlement_status": "PAYMENT_VERIFIED",
+        }
+    )
     sink = InMemoryRelaySink()
     await orchestrator.process_turn(session, sink, "I hold your lever. Deal now.")
 

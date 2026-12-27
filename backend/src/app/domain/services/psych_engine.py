@@ -6,7 +6,7 @@ private situational read. Every function here is pure and returns a new model.
 
 from __future__ import annotations
 
-from app.domain.models.chapter import ChapterProfile, DifficultyConfig
+from app.domain.models.chapter import ChapterProfile, DifficultyConfig, StoryPack
 from app.domain.models.evaluation import (
     CallerArchetype,
     CallerTone,
@@ -27,6 +27,16 @@ from app.domain.models.state import (
     StateDelta,
     StateVector,
     TacticID,
+)
+from app.domain.services.economics import (
+    MAX_LEVERAGE_DISCOUNT,
+    compute_deal_grade,
+    compute_effective_floor,
+    compute_required_earnest_usd,
+    derive_tier_economics,
+    parse_spoken_usd,
+    required_earnest_pct,
+    round_speech,
 )
 from app.domain.services.identity import (
     RecencyBucket,
@@ -567,6 +577,7 @@ def new_state(
     session_lead_id: str | None = None,
     returning_context: ReturningCallerContext | None = None,
     last_outcome: str | None = None,
+    story: StoryPack | None = None,
 ) -> StateVector:
     """Hydrate a fresh state vector from chapter tier defaults + caller memory."""
     config = chapter.difficulty_config(difficulty)
@@ -612,6 +623,13 @@ def new_state(
     if outcome in (CallStatus.LOST_SUSPICION.value, "HUNG_UP"):
         suspicion = clamp01(suspicion + 0.10)
 
+    active_story = story or chapter.get_preset_story(session_story_id) or chapter.default_story()
+    econ = derive_tier_economics(
+        active_story.economics if active_story is not None else None,
+        difficulty,
+    )
+    earnest_pct = required_earnest_pct(stage, difficulty)
+
     return StateVector(
         call_sid=call_sid,
         caller_id=caller_id,
@@ -641,11 +659,19 @@ def new_state(
         callback_probe_kind=probe_kind,
         intel_released=False,
         call_status=CallStatus.ACTIVE,
+        market_clearing_price_usd=econ.market_clearing_price_usd,
+        broker_walkaway_floor_usd=econ.broker_walkaway_floor_usd,
+        rival_ceiling_usd=econ.rival_ceiling_usd,
+        caller_budget_cap_usd=econ.caller_budget_cap_usd,
+        broker_current_ask_usd=econ.broker_opening_ask_usd,
+        rival_bid_current_usd=econ.rival_bid_start_usd,
+        required_earnest_pct=earnest_pct,
+        settlement_status="UNFUNDED",
     )
 
 
 def terminal_status(state: StateVector, chapter: ChapterProfile) -> CallStatus | None:
-    """Highest-priority terminal check, in the spec's exact order."""
+    """Highest-priority terminal check, with two-pillar win gate (trust + verified payment)."""
     config = chapter.difficulty_config(state.difficulty)
     if state.time_remaining_sec <= 0:
         return CallStatus.LOST_SOLD_TO_RIVAL
@@ -653,9 +679,143 @@ def terminal_status(state: StateVector, chapter: ChapterProfile) -> CallStatus |
         return CallStatus.LOST_SUSPICION
     if state.patience <= 0.0:
         return CallStatus.LOST_PATIENCE
-    if state.compliance >= config.win_threshold:
+    if (
+        state.compliance >= config.win_threshold
+        and (
+            state.market_clearing_price_usd <= 0
+            or state.settlement_status in ("PAYMENT_VERIFIED", "SETTLED")
+        )
+    ):
         return CallStatus.WON
     return None
+
+
+def _apply_deal_economics(
+    state: StateVector,
+    cleaned: EvaluatorOutput,
+    config: DifficultyConfig,
+    *,
+    name_mismatch: bool,
+    followup_addressed: bool,
+) -> tuple[dict[str, object], float, float, float, list[str]]:
+    """Deterministic Python-owned deal, offer, leverage discount, and cheap-talk logic."""
+    if state.market_clearing_price_usd <= 0:
+        return {}, 0.0, 0.0, 0.0, []
+
+    sig = cleaned.signals
+    notes: list[str] = []
+    extra_susp = 0.0
+    extra_pat = 0.0
+    extra_lev = 0.0
+
+    # 1. Non-cash leverage discount (clamped strictly to [0.00, 0.15])
+    disc = state.leverage_discount_pct
+    if cleaned.primary_move is MoveType.LEVERAGE_PLAY and sig.move_strength >= 0.60 and sig.credibility >= 0.55:
+        disc += 0.04
+    elif cleaned.primary_move is MoveType.EMPATHY_OR_RAPPORT and sig.rapport >= 0.65 and sig.credibility >= 0.60:
+        disc += 0.03
+    if followup_addressed and not state.follow_up_addressed:
+        disc += 0.03
+    if cleaned.conflict_kind is ConflictKind.HARD_FACT_LIE or name_mismatch:
+        disc -= 0.05
+
+    bluff_count = state.bluff_paid_count
+    settlement_status = state.settlement_status
+    escrow_pin = state.escrow_pin
+
+    # 2. Hard zero-trust block on cheap-talk payment claims
+    if (
+        cleaned.claimed_payment_sent
+        and settlement_status in ("UNFUNDED", "TERMS_AGREED", "SHORTFALL")
+    ):
+        bluff_count += 1
+        disc -= 0.05 if bluff_count >= 2 else 0.0
+        if bluff_count == 1:
+            extra_susp += 0.08 * config.suspicion_multiplier
+            extra_pat -= 0.05
+            notes.append("Unverified payment claim rejected")
+        else:
+            extra_susp += 0.16 * config.suspicion_multiplier
+            extra_pat -= 0.08
+            extra_lev += 0.08
+            notes.append("Repeat payment bluff flagged")
+
+    disc = _clamp(round(disc, 4), 0.0, MAX_LEVERAGE_DISCOUNT)
+    eff_floor = compute_effective_floor(state.broker_walkaway_floor_usd, disc)
+
+    # 3. Spoken PIN verification when escrow is staged
+    if settlement_status == "ESCROW_STAGED" and escrow_pin and cleaned.escrow_pin_spoken:
+        spoken_digits = "".join(ch for ch in cleaned.escrow_pin_spoken if ch.isdigit())
+        if spoken_digits == escrow_pin:
+            settlement_status = "PAYMENT_VERIFIED"
+            notes.append("Escrow PIN verified")
+
+    # 4. Offer parsing & ZOPA transitions (ASR stutters hold prior offer untouched)
+    quoted = state.quoted_offer_usd
+    committed = state.committed_offer_usd
+    req_earnest = state.required_earnest_usd
+    rival_bid = state.rival_bid_current_usd
+    broker_ask = state.broker_current_ask_usd
+    budget_exceeded = state.budget_exceeded_flag
+    rail = state.payment_rail
+
+    parsed_usd = parse_spoken_usd(
+        cleaned.offer_extraction,
+        rival_bid_current_usd=rival_bid,
+        broker_current_ask_usd=broker_ask,
+    )
+    if cleaned.offer_extraction.payment_rail != "none":
+        rail = cleaned.offer_extraction.payment_rail
+
+    if parsed_usd is not None:
+        quoted = parsed_usd
+        if state.caller_budget_cap_usd > 0 and parsed_usd > state.caller_budget_cap_usd:
+            budget_exceeded = True
+            extra_susp += 0.06 * config.suspicion_multiplier
+            notes.append("Offer exceeds authorized budget")
+        else:
+            budget_exceeded = False
+            if parsed_usd < rival_bid:
+                extra_pat -= 0.03
+                notes.append("Offer below rival band")
+            elif parsed_usd < eff_floor:
+                # Cautious bounded rival step-up; never infinitely doubles.
+                rival_step = round_speech(max(rival_bid, parsed_usd * 1.03))
+                rival_bid = min(state.rival_ceiling_usd, rival_step) if state.rival_ceiling_usd > 0 else rival_step
+                notes.append("Offer in range — rival active")
+            else:
+                committed = parsed_usd
+                broker_ask = min(broker_ask, parsed_usd) if broker_ask > 0 else parsed_usd
+                req_earnest = compute_required_earnest_usd(committed, state.required_earnest_pct)
+                if settlement_status == "UNFUNDED":
+                    settlement_status = "TERMS_AGREED"
+                    notes.append("Terms agreed — stage escrow")
+                elif settlement_status == "SHORTFALL" and state.escrow_staged_usd >= req_earnest:
+                    settlement_status = "ESCROW_STAGED"
+    elif cleaned.offer_extraction.asr_ambiguous:
+        notes.append("Unclear amount — prior offer held")
+
+    # Gentle convergence of ask toward market anchor on credible moves
+    if (
+        broker_ask > eff_floor
+        and cleaned.primary_move in (MoveType.LEVERAGE_PLAY, MoveType.EMPATHY_OR_RAPPORT)
+        and sig.credibility >= 0.65
+    ):
+        broker_ask = max(eff_floor, round_speech(broker_ask * 0.96))
+
+    updates: dict[str, object] = {
+        "leverage_discount_pct": disc,
+        "bluff_paid_count": bluff_count,
+        "settlement_status": settlement_status,
+        "quoted_offer_usd": quoted,
+        "committed_offer_usd": committed,
+        "required_earnest_usd": req_earnest,
+        "rival_bid_current_usd": rival_bid,
+        "broker_current_ask_usd": broker_ask,
+        "budget_exceeded_flag": budget_exceeded,
+        "payment_rail": rail,
+    }
+    return updates, extra_susp, extra_pat, extra_lev, notes
 
 
 def _should_ask_caller_name(
@@ -724,6 +884,7 @@ def apply_turn(
                 "last_probe_target": "",
                 "last_audio_clarity_low": False,
                 "last_evaluation_failed": True,
+                "consecutive_eval_failures": state.consecutive_eval_failures + 1,
             },
             deep=True,
         )
@@ -807,13 +968,27 @@ def apply_turn(
             else:
                 next_probe_kind = "verified_repeat_tease"
 
+    deal_updates, deal_susp, deal_pat, deal_lev, deal_notes = _apply_deal_economics(
+        state,
+        cleaned,
+        config,
+        name_mismatch=name_mismatch and not state.name_mismatch_detected,
+        followup_addressed=next_followup_addressed,
+    )
+    extra_susp += deal_susp
+    extra_pat += deal_pat
+    if deal_notes:
+        reason_tags = [*deal_notes, *reason_tags][:3]
+
     updated = state.model_copy(
         update={
             "eval_seq": state.eval_seq + 1,
             "compliance": clamp01(state.compliance + delta.compliance),
             "suspicion": clamp01(state.suspicion + delta.suspicion + extra_susp),
             "patience": clamp01(state.patience + delta.patience + extra_pat),
-            "leverage_exposed": clamp01(state.leverage_exposed + delta.leverage_exposed),
+            "leverage_exposed": clamp01(
+                state.leverage_exposed + delta.leverage_exposed + deal_lev
+            ),
             "caller_lies_detected": state.caller_lies_detected + (1 if is_hard_lie else 0),
             "last_contradiction_detail": persisted_contradiction,
             "last_conflict_kind": cleaned.conflict_kind,
@@ -824,13 +999,14 @@ def apply_turn(
                 compliance=delta.compliance,
                 suspicion=delta.suspicion + extra_susp,
                 patience=delta.patience + extra_pat,
-                leverage_exposed=delta.leverage_exposed,
+                leverage_exposed=delta.leverage_exposed + deal_lev,
             ),
             "last_reason_tags": reason_tags,
             "last_private_read": cleaned.private_read,
             "last_probe_target": cleaned.probe_target,
             "last_audio_clarity_low": asr_low,
             "last_evaluation_failed": False,
+            "consecutive_eval_failures": 0,
             "memory_entries": merged_entries,
             "memory_flags": project_memory_flags(merged_entries),
             "caller_profile": updated_profile,
@@ -842,6 +1018,7 @@ def apply_turn(
             "last_intel_repeat_requests": next_repeat_reqs,
             "follow_up_addressed": next_followup_addressed,
             "should_ask_name": False,
+            **deal_updates,
         },
         deep=True,
     )
@@ -849,12 +1026,40 @@ def apply_turn(
     status = terminal_status(updated, chapter)
     if status is not None:
         tactic = TERMINAL_BY_STATUS[status]
+        extra_win: dict[str, object] = {}
+        if status is CallStatus.WON:
+            settled_price = updated.committed_offer_usd or updated.quoted_offer_usd
+            eff_pct, grade = compute_deal_grade(
+                settled_price_usd=settled_price,
+                market_clearing_price_usd=updated.market_clearing_price_usd,
+                caller_budget_cap_usd=updated.caller_budget_cap_usd,
+            )
+            extra_win = {
+                "settlement_status": "SETTLED" if updated.market_clearing_price_usd > 0 else updated.settlement_status,
+                "deal_efficiency_pct": eff_pct,
+                "deal_grade": grade,
+            }
         return updated.model_copy(
             update={
                 "call_status": status,
                 "active_tactic": tactic,
                 "intel_released": status is CallStatus.WON or updated.intel_released,
                 "tactic_history": [*updated.tactic_history, tactic],
+                "should_ask_name": False,
+                **extra_win,
+            }
+        )
+
+    # Hold at FINAL_TEST when trust cleared win_threshold but payment is not yet verified.
+    if (
+        updated.market_clearing_price_usd > 0
+        and updated.compliance >= config.win_threshold
+        and updated.settlement_status not in ("PAYMENT_VERIFIED", "SETTLED")
+    ):
+        return updated.model_copy(
+            update={
+                "active_tactic": TacticID.FINAL_TEST,
+                "tactic_history": [*updated.tactic_history, TacticID.FINAL_TEST],
                 "should_ask_name": False,
             }
         )

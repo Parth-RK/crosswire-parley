@@ -197,3 +197,24 @@ class CustomStoryRepo(Protocol):
     async def get_custom_story(
         self, story_id: str, caller_id: str
     ) -> str | None: ...
+
+
+@dataclass(slots=True)
+class DealSettlementRecord:
+    """Idempotent authenticated escrow hold row."""
+
+    call_sid: str
+    caller_id: str
+    idempotency_key: str
+    amount_usd: int
+    rail: str
+    escrow_ref: str
+    status: str
+
+
+class DealSettlementRepo(Protocol):
+    async def get_by_idempotency_key(
+        self, call_sid: str, idempotency_key: str
+    ) -> DealSettlementRecord | None: ...
+
+    async def record_settlement(self, record: DealSettlementRecord) -> None: ...

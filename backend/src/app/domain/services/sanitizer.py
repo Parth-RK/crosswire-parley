@@ -38,8 +38,36 @@ _CLAUSE_BOUNDARY_RE = re.compile(r"[.?!—]")
 _FLUSH_BOUNDARY_RE = re.compile(r"[\s.?!—]")
 _TRAILING_URL_RE = re.compile(r"https?://\S+$")
 _INCOMPLETE_SPAN_CLOSERS: dict[str, str] = {"*": "*", "[": "]", "(": ")"}
+_CONTRACTION_MATCH_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"['’]s\b", re.IGNORECASE), " is"),
+    (re.compile(r"['’]re\b", re.IGNORECASE), " are"),
+    (re.compile(r"['’]ve\b", re.IGNORECASE), " have"),
+    (re.compile(r"n['’]t\b", re.IGNORECASE), " not"),
+    (re.compile(r"['’]ll\b", re.IGNORECASE), " will"),
+)
 MAX_WORDS = 28
 _HARD_CEILING_EXTRA_WORDS = 6
+
+
+def expand_contractions_for_match(text: str) -> str:
+    """Normalize smart quotes and common contractions strictly for banned-phrase detection."""
+    normalized = text.replace("’", "'")
+    for pattern, repl in _CONTRACTION_MATCH_RULES:
+        normalized = pattern.sub(repl, normalized)
+    return normalized
+
+
+def find_banned_phrases(text: str, banned_phrases: Iterable[str]) -> list[str]:
+    """Return any banned phrases matched even across contractions (e.g. \"Talk's cheap\")."""
+    if not text or not banned_phrases:
+        return []
+    haystack = expand_contractions_for_match(text).lower()
+    hits: list[str] = []
+    for phrase in banned_phrases:
+        cleaned = expand_contractions_for_match(phrase).strip().lower()
+        if cleaned and re.search(rf"\b{re.escape(cleaned)}\b", haystack):
+            hits.append(phrase)
+    return hits
 
 
 def _apply_rules(raw: str) -> str:

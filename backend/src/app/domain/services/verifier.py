@@ -11,6 +11,7 @@ from rapidfuzz import fuzz
 from app.domain.models.chapter import ChapterProfile, IntelLead, StoryPack
 from app.domain.models.dossier import PsychologicalDossier, VerificationResult
 from app.domain.models.state import TERMINAL_TACTICS
+from app.domain.services.economics import compute_deal_grade
 
 DEFAULT_MATCH_THRESHOLD = 85.0
 NEXT_TIER = {"EASY": "MEDIUM", "MEDIUM": "HARD", "HARD": "HELL", "HELL": "HELL"}
@@ -185,6 +186,19 @@ def build_dossier(
         if active_story is not None
         else (chapter.story.case_code if chapter and chapter.story else "")
     )
+    settled_price_raw = final_state.get("committed_offer_usd") or final_state.get(
+        "quoted_offer_usd"
+    )
+    market_raw = final_state.get("market_clearing_price_usd")
+    budget_raw = final_state.get("caller_budget_cap_usd")
+    settled_price = int(settled_price_raw) if isinstance(settled_price_raw, (int, float)) and settled_price_raw > 0 else 0
+    market_price = int(market_raw) if isinstance(market_raw, (int, float)) and market_raw > 0 else 0
+    budget_cap = int(budget_raw) if isinstance(budget_raw, (int, float)) and budget_raw > 0 else 0
+    eff_pct, grade = compute_deal_grade(
+        settled_price_usd=settled_price,
+        market_clearing_price_usd=market_price,
+        caller_budget_cap_usd=budget_cap,
+    )
     return PsychologicalDossier(
         chapter_id=chapter_id,
         difficulty=difficulty,
@@ -198,4 +212,7 @@ def build_dossier(
         consequence_stamp=lead.consequence_stamp if lead else "",
         epilogue=lead.epilogue if lead else "",
         next_hook=lead.next_hook if lead else "",
+        settled_price_usd=settled_price or None,
+        deal_efficiency_pct=eff_pct,
+        deal_grade=grade,
     )

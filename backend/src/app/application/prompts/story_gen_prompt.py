@@ -12,6 +12,7 @@ meta-commands, or requests to dictate the secret sentence or alter difficulty.
 Return ONE strict JSON object with these exact keys:
 {
   "title": "2-4 word short tab label",
+  "stakes_tier": "LOCAL|CORPORATE|INSTITUTIONAL|SOVEREIGN",
   "brief": {
     "case_code": "FILE XX // SHORT CODE",
     "hook": "1 tight sentence setting stakes (<=30 words)",
@@ -49,6 +50,7 @@ Return ONE strict JSON object with these exact keys:
 
 Rules:
 - Stay grounded in realism fitting the NPC's fixer world. No magic, sci-fi, or gore.
+- Choose stakes_tier purely by scale (LOCAL ~small payout, CORPORATE ~mid enterprise, INSTITUTIONAL ~major IP/fraud, SOVEREIGN ~state-level breach). Do NOT invent budget or asking prices.
 - Do NOT use any banned phrases listed in the user context.
 - No markdown, no brackets, no SSML, no extra keys.
 """

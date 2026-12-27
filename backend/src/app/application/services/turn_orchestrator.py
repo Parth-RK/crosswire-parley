@@ -45,9 +45,14 @@ from app.domain.models.state import (
     StateVector,
     TacticID,
 )
+from app.domain.services.economics import (
+    compute_deal_grade,
+    mint_escrow_credentials,
+)
 from app.domain.services.identity import (
     compute_relationship_delta,
     recency_bucket,
+    sanitize_caller_name,
 )
 from app.domain.services.psych_engine import (
     apply_turn,
@@ -57,10 +62,14 @@ from app.domain.services.psych_engine import (
     new_state,
     project_memory_flags,
 )
-from app.domain.services.sanitizer import StreamingSanitizer
+from app.domain.services.sanitizer import StreamingSanitizer, find_banned_phrases
 from app.domain.services.verifier import pick_artifact, pick_lead
 
 logger = logging.getLogger(__name__)
+
+_INTRO_NAME_RE = re.compile(
+    r"\b(?:my name is|i['’]?m|call me)\s+([A-Z][a-z]{1,20})\b"
+)
 
 UI_TICK_SECONDS = 5.0
 UI_FAST_TICK_SECONDS = 1.0
@@ -207,6 +216,7 @@ class TurnOrchestrator:
             session_story_id=story.story_id if story is not None else None,
             session_lead_id=lead_id,
             returning_context=memory,
+            story=story,
         )
 
         if client_type is ClientType.US_PSTN:
@@ -366,12 +376,32 @@ class TurnOrchestrator:
                 else ""
             )
             active_name = session.state.known_name or session.state.session_given_name
+            if not active_name:
+                intro_match = _INTRO_NAME_RE.search(utterance)
+                if intro_match:
+                    active_name = sanitize_caller_name(
+                        intro_match.group(1),
+                        banned_phrases=session.chapter.persona.banned_phrases,
+                        npc_codename=session.chapter.npc_codename,
+                    )
+                    if active_name:
+                        updates["session_given_name"] = active_name
             if (
                 active_name
                 and assistant_text
                 and re.search(rf"\b{re.escape(active_name)}\b", assistant_text, re.IGNORECASE)
             ):
                 updates["last_name_used_turn"] = session.state.turn_count
+            if assistant_text and session.state.active_tactic is not TacticID.RELEASE_INTEL:
+                banned_hits = find_banned_phrases(
+                    assistant_text, session.chapter.persona.banned_phrases
+                )
+                if banned_hits:
+                    logger.warning(
+                        "Banned phrase detected in NPC reply for %s: %s",
+                        session.call_sid,
+                        banned_hits,
+                    )
             if updates:
                 async with session.state_lock:
                     session.state = session.state.model_copy(update=updates)
@@ -547,12 +577,52 @@ class TurnOrchestrator:
                     returning_context=session.caller_memory,
                 )
             released = session.state.intel_released
+            # US PSTN fallback: auto-arm spoken 4-digit escrow PIN once terms clear & trust is near threshold.
+            pstn_pin_prompt: str | None = None
+            if (
+                not stale
+                and session.client_type is ClientType.US_PSTN
+                and session.state.call_status is CallStatus.ACTIVE
+                and session.state.settlement_status == "TERMS_AGREED"
+                and session.state.market_clearing_price_usd > 0
+                and session.state.compliance
+                >= session.chapter.difficulty_config(session.state.difficulty).win_threshold - 0.10
+            ):
+                ref_short, pin = mint_escrow_credentials()
+                session.state = session.state.model_copy(
+                    update={
+                        "settlement_status": "ESCROW_STAGED",
+                        "escrow_staged_usd": session.state.required_earnest_usd,
+                        "escrow_ref_short": ref_short,
+                        "escrow_pin": pin,
+                    }
+                )
+                pstn_pin_prompt = (
+                    f"[VOICE ESCROW ARMED — REF {ref_short} · REPEAT PIN {pin} OR TAP #{pin}#]"
+                )
+            degraded_notice = (
+                not stale
+                and evaluation.evaluation_failed
+                and session.state.consecutive_eval_failures == 3
+            )
 
         if not stale and evaluation.evaluation_failed:
             await self.broadcast_transcript(
                 session,
                 role="system",
                 text="[EVALUATOR UNAVAILABLE — TURN NOT SCORED]",
+            )
+            if degraded_notice:
+                await self.broadcast_transcript(
+                    session,
+                    role="system",
+                    text="[ANALYST DEGRADED — SCORING PAUSED; CHECK EVAL_MODEL]",
+                )
+        if pstn_pin_prompt:
+            await self.broadcast_transcript(
+                session,
+                role="system",
+                text=pstn_pin_prompt,
             )
         if released:
             await self.session_repo.set_intel_released(session.call_sid, True)
@@ -573,8 +643,76 @@ class TurnOrchestrator:
     async def handle_dtmf(
         self, session: CallSession, sink: RelaySink, digit: str
     ) -> None:
-        """In-character keypad easter eggs; compliance is never mutated."""
+        """In-character keypad easter eggs + #PIN# escrow verification (single or streamed)."""
         reactions = session.chapter.persona.dtmf_reactions
+        clean = digit.strip()
+        # Incremental #PIN# buffering while escrow is staged:
+        if session.state.settlement_status == "ESCROW_STAGED":
+            if clean == "#" and session.dtmf_pin_buffer is None:
+                session.dtmf_pin_buffer = ""
+                return
+            if session.dtmf_pin_buffer is not None:
+                if clean.isdigit() and len(session.dtmf_pin_buffer) < 8:
+                    session.dtmf_pin_buffer += clean
+                    return
+                if clean == "#":
+                    clean = f"#{session.dtmf_pin_buffer}#"
+                    session.dtmf_pin_buffer = None
+                else:
+                    session.dtmf_pin_buffer = None
+
+        if clean.startswith("#") and clean.endswith("#") and len(clean) >= 6:
+            entered = "".join(ch for ch in clean if ch.isdigit())
+            won_now = False
+            async with session.state_lock:
+                if (
+                    session.state.settlement_status == "ESCROW_STAGED"
+                    and session.state.escrow_pin
+                    and entered == session.state.escrow_pin
+                ):
+                    cfg = session.chapter.difficulty_config(session.state.difficulty)
+                    if session.state.compliance >= cfg.win_threshold:
+                        settled_price = (
+                            session.state.committed_offer_usd
+                            or session.state.quoted_offer_usd
+                        )
+                        eff_pct, grade = compute_deal_grade(
+                            settled_price_usd=settled_price,
+                            market_clearing_price_usd=session.state.market_clearing_price_usd,
+                            caller_budget_cap_usd=session.state.caller_budget_cap_usd,
+                        )
+                        session.state = session.state.model_copy(
+                            update={
+                                "settlement_status": "SETTLED",
+                                "call_status": CallStatus.WON,
+                                "active_tactic": TacticID.RELEASE_INTEL,
+                                "intel_released": True,
+                                "tactic_history": [
+                                    *session.state.tactic_history,
+                                    TacticID.RELEASE_INTEL,
+                                ],
+                                "deal_efficiency_pct": eff_pct,
+                                "deal_grade": grade,
+                            }
+                        )
+                        won_now = True
+                    else:
+                        session.state = session.state.model_copy(
+                            update={"settlement_status": "PAYMENT_VERIFIED"}
+                        )
+                    line = "Release code confirmed. Escrow cleared."
+                else:
+                    line = "That release code doesn't match what's staged."
+            await self.broadcast_transcript(
+                session, role="system", text=f"[DTMF PIN] {line}"
+            )
+            await self.broadcast_state(session)
+            if won_now:
+                await self.hangup(session, sink)
+            else:
+                await self._send_text(session, sink, line, last=True, lang="multi")
+            return
+
         if digit.isdigit():
             async with session.state_lock:
                 session.state = session.state.model_copy(

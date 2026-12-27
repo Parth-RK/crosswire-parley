@@ -250,6 +250,24 @@ export function DossierModal({
           </div>
         </div>
 
+        {dossier.deal_grade && (
+          <div className="relative px-5 pb-4 sm:px-7">
+            <div className="flex flex-wrap items-center justify-between gap-2 border border-gold/40 bg-gold/10 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-gold">
+              <span>
+                Deal Grade:{" "}
+                <strong className="text-white">{dossier.deal_grade}</strong>
+              </span>
+              {typeof dossier.deal_efficiency_pct === "number" && (
+                <span className="tabular-nums text-crt">
+                  {dossier.deal_efficiency_pct >= 0
+                    ? `Saved ${dossier.deal_efficiency_pct.toFixed(1)}% of budget`
+                    : `${Math.abs(dossier.deal_efficiency_pct).toFixed(1)}% over budget`}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="relative px-5 pb-5 sm:px-7">
           <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-noir-500">
             Tactics survived

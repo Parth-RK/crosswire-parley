@@ -14,6 +14,7 @@ from app.domain.models.chapter import (
     TierStoryOverlay,
 )
 from app.domain.models.state import Difficulty
+from app.domain.services.economics import StakesTier, default_economics_for_stakes
 
 _MARKDOWN_OR_SSML_RE = re.compile(r"<[^>]+>|\[[^\]]*\]|\*+|`+")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -199,11 +200,20 @@ def validate_generated_story(
         for key in ("LOST_SOLD_TO_RIVAL", "LOST_SUSPICION", "LOST_PATIENCE")
     }
 
+    raw_stakes = str(raw_payload.get("stakes_tier") or "CORPORATE").strip().upper()
+    valid_stakes: StakesTier = (
+        raw_stakes  # type: ignore[assignment]
+        if raw_stakes in ("LOCAL", "CORPORATE", "INSTITUTIONAL", "SOVEREIGN")
+        else "CORPORATE"
+    )
+    economics = default_economics_for_stakes(valid_stakes)
+
     return StoryPack(
         story_id=story_id,
         source="custom",
         title=title,
         brief=brief,
+        economics=economics,
         tier_overlays=tier_overlays,
         loss_fallout=loss_fallout,
         returning_hooks={},

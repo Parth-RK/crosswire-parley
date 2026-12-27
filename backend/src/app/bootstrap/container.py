@@ -19,6 +19,7 @@ from app.infrastructure.llm.litellm_gateway import LiteLLMGateway
 from app.infrastructure.persistence.sqlite.database import Database
 from app.infrastructure.persistence.sqlite.repositories import (
     SQLiteCustomStoryRepo,
+    SQLiteDealSettlementRepo,
     SQLiteFinOpsRepo,
     SQLiteFlagRepo,
     SQLiteMemoryRepo,
@@ -46,6 +47,7 @@ class AppContainer:
     session_repo: SQLiteSessionRepo
     flag_repo: SQLiteFlagRepo
     custom_story_repo: SQLiteCustomStoryRepo
+    deal_repo: SQLiteDealSettlementRepo
     registry: SessionRegistry
     ui_hub: UIHub
     token_limiter: SlidingWindowRateLimiter
@@ -88,6 +90,7 @@ class AppContainer:
             )
             flag_repo = SQLiteFlagRepo(db)
             custom_story_repo = SQLiteCustomStoryRepo(db)
+            deal_repo = SQLiteDealSettlementRepo(db)
 
             gateway = llm or LiteLLMGateway(
                 fast_model=settings.fast_model,
@@ -167,6 +170,7 @@ class AppContainer:
                 session_repo=session_repo,
                 flag_repo=flag_repo,
                 custom_story_repo=custom_story_repo,
+                deal_repo=deal_repo,
                 registry=registry,
                 ui_hub=hub,
                 token_limiter=limiter,

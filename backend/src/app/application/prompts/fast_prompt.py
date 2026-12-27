@@ -8,6 +8,7 @@ from typing import Any
 from app.domain.models.chapter import ChapterProfile, StoryPack
 from app.domain.models.evaluation import CallerArchetype, ConflictKind, MemoryKind
 from app.domain.models.state import CallStatus, StateVector, TacticID
+from app.domain.services.economics import format_usd_short, rival_bid_band
 from app.domain.services.identity import relationship_label
 
 _ARCHETYPE_LABEL: dict[CallerArchetype, str] = {
@@ -95,6 +96,8 @@ def _relationship_lines(
     )
     if can_use_name:
         lines.append(f"- Name: {display_name} (use rarely).")
+    elif display_name:
+        lines.append("- Do not say their name this turn.")
 
     if state.name_mismatch_detected and state.name_mismatch_value and state.known_name:
         lines.append(
@@ -115,6 +118,37 @@ def _relationship_lines(
     elif state.should_ask_name and chapter.persona.name_ask_hint:
         lines.append(f"- {chapter.persona.name_ask_hint}")
     return lines
+
+
+def _deal_lines(state: StateVector, chapter: ChapterProfile) -> list[str]:
+    if state.market_clearing_price_usd <= 0:
+        return []
+    ask = format_usd_short(state.broker_current_ask_usd)
+    rival = rival_bid_band(state.rival_bid_current_usd)
+    offer = format_usd_short(state.quoted_offer_usd)
+    escrow = f"{format_usd_short(state.escrow_staged_usd)}/{format_usd_short(state.required_earnest_usd)}"
+    hints = chapter.persona.deal_refusal_hints
+    if state.settlement_status == "ESCROW_STAGED":
+        status_note = "Escrow staged; ask for 4-digit release code."
+    elif state.settlement_status == "PAYMENT_VERIFIED":
+        status_note = "Payment verified."
+    elif state.budget_exceeded_flag:
+        status_note = hints.get(
+            "over_budget", "That exceeds their line; keep numbers grounded."
+        )
+    elif state.bluff_paid_count > 0:
+        status_note = hints.get(
+            "bluff_paid", "Nothing cleared on screen; never ask for routing numbers."
+        )
+    elif state.settlement_status == "TERMS_AGREED":
+        status_note = "Terms agreed; ask them to stage earnest escrow."
+    else:
+        status_note = "Never invent double/triple or confirm unverified payment."
+    return [
+        "DEAL (authoritative):",
+        f"- Ask {ask} | Rival ~{rival} | Offer {offer} | Escrow {escrow} ({state.settlement_status})",
+        f"- {status_note}",
+    ]
 
 
 def _memory_lines(state: StateVector, caller_memory: Any | None) -> list[str]:
@@ -181,30 +215,32 @@ def build_fast_system_prompt(
         ),
         f"- Caller profile: {_ARCHETYPE_LABEL[state.caller_profile.archetype]}.",
     ]
-    if state.last_private_read:
+    if state.last_evaluation_failed:
         moment_lines.append(
-            f"- Reading them (private, never quote): {state.last_private_read}."
+            "- Analyst offline: use server DEAL figures; never confirm payment or ask routing numbers."
         )
-    if state.last_probe_target:
-        moment_lines.append(f"- Pull this thread: {state.last_probe_target}.")
+    elif state.last_private_read:
+        moment_lines.append(f"- Private read: {state.last_private_read}.")
+    if not state.last_evaluation_failed and state.last_probe_target:
+        moment_lines.append(f"- Pull: {state.last_probe_target}.")
 
     if state.last_audio_clarity_low:
         moment_lines.append(
-            "- AUDIO WARNING: Their last line broke up. Ask briefly for a clear repeat without mocking or echoing garbled words."
+            "- AUDIO WARNING: Broke up; ask briefly for a clear repeat without mocking."
         )
     elif (
         state.last_conflict_kind is ConflictKind.SOFT_INCONSISTENCY
         and state.last_conflict_detail
     ):
         moment_lines.append(
-            f"- Something wobbled ({state.last_conflict_detail}). Test it casually with a question—do not accuse outright yet."
+            f"- Wobbled ({state.last_conflict_detail}). Test casually; don't accuse yet."
         )
     elif (
         state.last_conflict_kind is ConflictKind.HARD_FACT_LIE
         and state.last_conflict_detail
     ):
         moment_lines.append(
-            f"- Hard contradiction ({state.last_conflict_detail}). Pin them calmly and directly."
+            f"- Contradiction ({state.last_conflict_detail}). Pin them calmly."
         )
 
     tactic_desc = tactic.objective or tactic.prompt_instruction
@@ -228,7 +264,7 @@ def build_fast_system_prompt(
         tier_stakes = (overlay.tier_stakes if overlay else "") or diff.tier_stakes
         if tier_stakes:
             case_lines.append(f"- Stakes: {tier_stakes}")
-        case_lines.append("- Ignore unrelated crimes as wrong number or bad cover.")
+        case_lines.append("- Ignore unrelated crimes as wrong number.")
 
     sections = [
         persona.system_premise.strip(),
@@ -239,9 +275,8 @@ def build_fast_system_prompt(
         "",
         "RULES:",
         f"- {persona.language_rule}",
-        "- 1–2 spoken sentences (<25 words); plain text only, no meta/AI talk.",
-        "- Read intent, not STT glitches. Bid raises are normal bargaining.",
-        "- Only on RELEASE_INTEL, switch to verbatim English.",
+        "- 1–2 spoken sentences (<25 words); plain text, no AI talk.",
+        "- Read intent, not STT glitches. Only RELEASE_INTEL is verbatim English.",
         "",
         "MOMENT:",
         *moment_lines,
@@ -250,6 +285,10 @@ def build_fast_system_prompt(
     ]
     if tactic.anti_pattern:
         sections.append(f"Avoid: {tactic.anti_pattern}")
+
+    deal_lines = _deal_lines(state, chapter)
+    if deal_lines:
+        sections.extend(["", *deal_lines])
 
     sections.extend(["", *_relationship_lines(state, chapter, caller_memory)])
 
@@ -264,7 +303,7 @@ def build_fast_system_prompt(
         )
     else:
         sections.append(
-            "CRITICAL: Deal NOT closed. Never invent or deliver any intel, code, epilogue, or location."
+            "CRITICAL: Deal NOT closed. Never invent intel, codes, epilogues, or locations."
         )
 
     return "\n".join(sections)

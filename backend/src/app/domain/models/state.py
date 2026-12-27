@@ -81,6 +81,16 @@ class CallerProfile(BaseModel):
     archetype: CallerArchetype = CallerArchetype.UNKNOWN
 
 
+SettlementStatus = Literal[
+    "UNFUNDED",
+    "TERMS_AGREED",
+    "SHORTFALL",
+    "ESCROW_STAGED",
+    "PAYMENT_VERIFIED",
+    "SETTLED",
+]
+
+
 class RelationshipStage(str, Enum):
     BURNED = "BURNED"
     SUSPECT = "SUSPECT"
@@ -161,6 +171,22 @@ class UIEvent(BaseModel):
     relationship_delta: float | None = None
     relationship_stage_after: str | None = None
     name_remembered_this_call: bool = False
+    # Deal desk public allowlist (NEVER expose floor, rival_ceiling, or escrow_pin):
+    caller_budget_cap_usd: int = 0
+    broker_current_ask_usd: int = 0
+    rival_bid_band: str = ""
+    quoted_offer_usd: int = 0
+    committed_offer_usd: int = 0
+    escrow_staged_usd: int = 0
+    required_earnest_pct: float = 0.35
+    required_earnest_usd: int = 0
+    leverage_discount_pct: float = 0.0
+    settlement_status: SettlementStatus = "UNFUNDED"
+    escrow_ref_short: str | None = None
+    effective_floor_met: bool = False
+    budget_exceeded_flag: bool = False
+    deal_efficiency_pct: float | None = None
+    deal_grade: Literal["S", "A", "B", "C"] | None = None
 
 
 class StateVector(BaseModel):
@@ -216,6 +242,28 @@ class StateVector(BaseModel):
     interrupted_burst_occurred: bool = False
     intel_released: bool = False
     call_status: CallStatus = CallStatus.ACTIVE
+    # Deal economics & settlement state (walkaway_floor, rival_ceiling, escrow_pin are SERVER-ONLY):
+    market_clearing_price_usd: int = Field(default=0, ge=0)
+    broker_walkaway_floor_usd: int = Field(default=0, ge=0)
+    rival_ceiling_usd: int = Field(default=0, ge=0)
+    escrow_pin: str | None = None
+    caller_budget_cap_usd: int = Field(default=0, ge=0)
+    broker_current_ask_usd: int = Field(default=0, ge=0)
+    rival_bid_current_usd: int = Field(default=0, ge=0)
+    quoted_offer_usd: int = Field(default=0, ge=0)
+    committed_offer_usd: int = Field(default=0, ge=0)
+    escrow_staged_usd: int = Field(default=0, ge=0)
+    required_earnest_pct: float = Field(default=0.35, ge=0.0, le=1.0)
+    required_earnest_usd: int = Field(default=0, ge=0)
+    leverage_discount_pct: float = Field(default=0.0, ge=0.0, le=0.15)
+    payment_rail: str = "escrow"
+    settlement_status: SettlementStatus = "UNFUNDED"
+    escrow_ref_short: str | None = None
+    budget_exceeded_flag: bool = False
+    bluff_paid_count: int = Field(default=0, ge=0)
+    consecutive_eval_failures: int = Field(default=0, ge=0)
+    deal_efficiency_pct: float | None = None
+    deal_grade: Literal["S", "A", "B", "C"] | None = None
 
     @field_validator("memory_flags")
     @classmethod
@@ -264,6 +312,18 @@ class StateVector(BaseModel):
         ]
         visible_move = None if self.last_evaluation_failed else self.last_move
         is_ended = event == "SESSION_ENDED"
+        from app.domain.services.economics import (
+            compute_effective_floor,
+            rival_bid_band,
+        )
+
+        eff_floor = (
+            compute_effective_floor(self.broker_walkaway_floor_usd, self.leverage_discount_pct)
+            if self.broker_walkaway_floor_usd > 0
+            else 0
+        )
+        floor_met = eff_floor > 0 and self.committed_offer_usd >= eff_floor
+        is_won_ended = is_ended and self.call_status is CallStatus.WON
         return UIEvent(
             event=event,
             chapter_id=self.chapter_id,
@@ -302,4 +362,19 @@ class StateVector(BaseModel):
             ),
             relationship_stage_after=relationship_stage_after if is_ended else None,
             name_remembered_this_call=name_remembered_this_call if is_ended else False,
+            caller_budget_cap_usd=self.caller_budget_cap_usd,
+            broker_current_ask_usd=self.broker_current_ask_usd,
+            rival_bid_band=rival_bid_band(self.rival_bid_current_usd),
+            quoted_offer_usd=self.quoted_offer_usd,
+            committed_offer_usd=self.committed_offer_usd,
+            escrow_staged_usd=self.escrow_staged_usd,
+            required_earnest_pct=round(self.required_earnest_pct, 4),
+            required_earnest_usd=self.required_earnest_usd,
+            leverage_discount_pct=round(self.leverage_discount_pct, 4),
+            settlement_status=self.settlement_status,
+            escrow_ref_short=self.escrow_ref_short,
+            effective_floor_met=floor_met,
+            budget_exceeded_flag=self.budget_exceeded_flag,
+            deal_efficiency_pct=self.deal_efficiency_pct if is_won_ended else None,
+            deal_grade=self.deal_grade if is_won_ended else None,
         )

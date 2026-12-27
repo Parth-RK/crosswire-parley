@@ -327,7 +327,11 @@ def test_ui_event_hides_private_read_and_probe_target(
 @pytest.mark.parametrize(
     ("setup", "status", "tactic"),
     [
-        ({"compliance": 0.99}, CallStatus.WON, TacticID.RELEASE_INTEL),
+        (
+            {"compliance": 0.99, "settlement_status": "PAYMENT_VERIFIED"},
+            CallStatus.WON,
+            TacticID.RELEASE_INTEL,
+        ),
         ({"suspicion": 0.99}, CallStatus.LOST_SUSPICION, TacticID.TERMINATE_HANGUP),
         ({"patience": 0.01}, CallStatus.LOST_PATIENCE, TacticID.TERMINATE_HANGUP),
         ({"time_remaining_sec": 0}, CallStatus.LOST_SOLD_TO_RIVAL, TacticID.TERMINATE_SOLD),

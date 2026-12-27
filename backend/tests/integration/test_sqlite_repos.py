@@ -449,7 +449,7 @@ async def test_v3_to_v4_migration_adds_memory_columns_and_relationships(tmp_path
             "last_call_ended_at",
         }.issubset(cols)
         ver_row = await db.fetchone("PRAGMA user_version")
-        assert ver_row is not None and ver_row[0] == 4
+        assert ver_row is not None and ver_row[0] >= 4
         tables = {
             row[0]
             for row in await db.fetchall(

@@ -4,6 +4,7 @@ import type {
   HealthResponse,
   RotateIdentityResponse,
   SessionStatusResponse,
+  StageEscrowResponse,
   StoryPackSummary,
   VerifyIntelResponse,
 } from "../types/broker";
@@ -202,4 +203,45 @@ export async function generateCustomStory(params: {
   }
 
   return payload as StoryPackSummary;
+}
+
+export async function stageEscrow(params: {
+  callSid: string;
+  callerId: string;
+  uiToken: string;
+  amountUsd: number;
+  rail?: "escrow" | "wire" | "crypto" | "cash";
+  idempotencyKey: string;
+  signal?: AbortSignal;
+}): Promise<StageEscrowResponse> {
+  const response = await fetch("/api/deal/stage-escrow", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": params.idempotencyKey,
+    },
+    body: JSON.stringify({
+      call_sid: params.callSid,
+      caller_id: params.callerId,
+      ui_token: params.uiToken,
+      amount_usd: params.amountUsd,
+      rail: params.rail ?? "escrow",
+    }),
+    signal: params.signal,
+  });
+
+  const payload = (await response.json().catch(() => null)) as
+    | StageEscrowResponse
+    | { detail?: string }
+    | null;
+
+  if (!response.ok) {
+    const detail =
+      payload && typeof payload === "object" && "detail" in payload
+        ? String(payload.detail)
+        : `Escrow staging failed (${response.status})`;
+    throw new Error(detail);
+  }
+
+  return payload as StageEscrowResponse;
 }

@@ -3,7 +3,7 @@
   "title": "The Broker",
   "subtitle": "Black-Market Information Fixer",
   "tagline": "Buy the surviving lead before line two buries it.",
-  "version": "1.4",
+  "version": "1.5",
   "npc_codename": "The Broker",
   "default_difficulty": "MEDIUM",
   "rival_label": "line two",
@@ -80,7 +80,11 @@
       "LOST_SOLD_TO_RIVAL_IMMEDIATE": "{known_name_prefix}Tight turnaround. You missed the last window—another piece just surfaced. Move faster."
     },
     "name_ask_hint": "Things feel steady—casually ask what name to put on their burner, without sounding soft.",
-    "repeat_intel_refusal_hint": "They want last call's unverified lead repeated. Refuse dryly—you only say it once—and steer back to this file."
+    "repeat_intel_refusal_hint": "They want last call's unverified lead repeated. Refuse dryly—you only say it once—and steer back to this file.",
+    "deal_refusal_hints": {
+      "bluff_paid": "Nothing cleared on your side. Refuse dryly without asking for fake bank routing numbers.",
+      "over_budget": "That figure exceeds what their line can clear. Call it unrealistic and keep terms grounded."
+    }
   },
   "difficulties": {
     "EASY": {
@@ -301,6 +305,15 @@
       "story_id": "meridian_clearing",
       "source": "preset",
       "title": "09 Meridian",
+      "economics": {
+        "currency": "USD",
+        "exposure_usd": 14000000,
+        "lead_scope_share": 0.35,
+        "p_actionable": 0.60,
+        "net_recovery_factor": 0.85,
+        "broker_fee_rate": 0.16,
+        "basis_note": "missing port account before 08:00 audit"
+      },
       "brief": {
         "case_code": "FILE 09 // MERIDIAN CLEARING",
         "hook": "Fourteen million vanished from Meridian Freight's port account overnight, and the only fixer holding proof of where it went is selling the trail to the highest bidder before morning.",
@@ -557,6 +570,15 @@
       "story_id": "ghost_manifest",
       "source": "preset",
       "title": "14 Ghost Manifest",
+      "economics": {
+        "currency": "USD",
+        "exposure_usd": 6000000,
+        "lead_scope_share": 0.40,
+        "p_actionable": 0.55,
+        "net_recovery_factor": 0.85,
+        "broker_fee_rate": 0.16,
+        "basis_note": "three missing defense crates and export-control exposure"
+      },
       "brief": {
         "case_code": "FILE 14 // GHOST MANIFEST",
         "hook": "A decommissioned cargo hull docked under a fake flag with three missing defense crates. One fixer holds the unredacted transit key before the vessel sails at dawn.",

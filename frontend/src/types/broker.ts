@@ -74,6 +74,22 @@ export interface RotateIdentityResponse {
   finops_preserved: boolean;
 }
 
+export type SettlementStatus =
+  | "UNFUNDED"
+  | "TERMS_AGREED"
+  | "SHORTFALL"
+  | "ESCROW_STAGED"
+  | "PAYMENT_VERIFIED"
+  | "SETTLED";
+
+export interface StageEscrowResponse {
+  settlement_status: SettlementStatus;
+  escrow_staged_usd: number;
+  remaining_budget_usd: number;
+  escrow_ref_short: string | null;
+  escrow_pin: string | null;
+}
+
 export interface BrokerState {
   event: BrokerEventName;
   chapter_id: string;
@@ -108,6 +124,21 @@ export interface BrokerState {
   relationship_delta?: number | null;
   relationship_stage_after?: RelationshipStage | string | null;
   name_remembered_this_call?: boolean;
+  caller_budget_cap_usd?: number;
+  broker_current_ask_usd?: number;
+  rival_bid_band?: string;
+  quoted_offer_usd?: number;
+  committed_offer_usd?: number;
+  escrow_staged_usd?: number;
+  required_earnest_pct?: number;
+  required_earnest_usd?: number;
+  leverage_discount_pct?: number;
+  settlement_status?: SettlementStatus;
+  escrow_ref_short?: string | null;
+  effective_floor_met?: boolean;
+  budget_exceeded_flag?: boolean;
+  deal_efficiency_pct?: number | null;
+  deal_grade?: "S" | "A" | "B" | "C" | null;
 }
 
 type TacticID = string;
@@ -206,6 +237,9 @@ export interface Dossier {
   consequence_stamp?: string;
   epilogue?: string;
   next_hook?: string;
+  settled_price_usd?: number | null;
+  deal_efficiency_pct?: number | null;
+  deal_grade?: "S" | "A" | "B" | "C" | null;
 }
 
 export interface VerifyIntelResponse {

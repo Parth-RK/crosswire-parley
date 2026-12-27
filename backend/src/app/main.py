@@ -16,6 +16,7 @@ from app.interfaces.http import (
     caller_memory,
     chapters,
     custom_story,
+    deal,
     finops,
     health,
     token,
@@ -63,6 +64,7 @@ def create_app(
     app.include_router(chapters.router)
     app.include_router(caller_memory.router)
     app.include_router(custom_story.router)
+    app.include_router(deal.router)
     app.include_router(finops.router)
     app.include_router(twiml.router)
     app.include_router(token.router)

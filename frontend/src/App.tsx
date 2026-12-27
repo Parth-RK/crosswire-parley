@@ -22,6 +22,7 @@ import { HeaderBar } from "./components/layout/HeaderBar";
 import { DecryptTerminal } from "./components/payoff/DecryptTerminal";
 import { DossierModal } from "./components/payoff/DossierModal";
 import { PostLossDebrief } from "./components/payoff/PostLossDebrief";
+import { DealDeskStrip } from "./components/telemetry/DealDeskStrip";
 import { PsychMeters } from "./components/telemetry/PsychMeters";
 import { useBrokerSocket } from "./hooks/useBrokerSocket";
 import { useCallerId } from "./hooks/useCallerId";
@@ -33,6 +34,7 @@ import {
   fetchSessionStatus,
   generateCustomStory,
   rotateCallerIdentity,
+  stageEscrow,
 } from "./services/api";
 import {
   formatDuration,
@@ -149,6 +151,9 @@ export default function App() {
   const [callerMemory, setCallerMemory] =
     useState<CallerMemoryResponse | null>(null);
   const [memoryRefreshTick, setMemoryRefreshTick] = useState(0);
+  const [stagedPin, setStagedPin] = useState<string | null>(null);
+  const [escrowStaging, setEscrowStaging] = useState(false);
+  const [escrowError, setEscrowError] = useState<string | null>(null);
 
   const voice = useTwilioVoice(callerId);
   const socket = useBrokerSocket(callerId, voice.uiToken);
@@ -197,6 +202,8 @@ export default function App() {
     setStoryGenError(null);
     setDossier(null);
     setLastVerifiedDossier(null);
+    setStagedPin(null);
+    setEscrowError(null);
   }, [activeChapterId, activeChapter]);
 
   const activeState =
@@ -357,8 +364,41 @@ export default function App() {
     pendingDifficultyRef.current = selectedDifficulty;
     setDossier(null);
     setLastVerifiedDossier(null);
+    setStagedPin(null);
+    setEscrowError(null);
     await voice.start(selectedDifficulty, activeChapterId, activeStory?.story_id);
   }, [selectedDifficulty, activeChapterId, activeStory?.story_id, voice]);
+
+  const handleStageEscrow = useCallback(
+    async (amountUsd: number) => {
+      if (!activeState?.call_sid || !voice.uiToken || escrowStaging) return;
+      setEscrowStaging(true);
+      setEscrowError(null);
+      try {
+        const key =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `escrow-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+        const res = await stageEscrow({
+          callSid: activeState.call_sid,
+          callerId,
+          uiToken: voice.uiToken,
+          amountUsd,
+          idempotencyKey: key,
+        });
+        if (res.escrow_pin) {
+          setStagedPin(res.escrow_pin);
+        }
+      } catch (caught) {
+        setEscrowError(
+          caught instanceof Error ? caught.message : String(caught),
+        );
+      } finally {
+        setEscrowStaging(false);
+      }
+    },
+    [activeState?.call_sid, callerId, escrowStaging, voice.uiToken],
+  );
 
   const handleGenerateCustom = useCallback(
     async (seedOverride?: string) => {
@@ -418,6 +458,8 @@ export default function App() {
     setLastVerifiedDossier(null);
     setSessionStatus(null);
     setCallerMemory(null);
+    setStagedPin(null);
+    setEscrowError(null);
     setMemoryRefreshTick((n) => n + 1);
     return nextId;
   }, [
@@ -481,6 +523,8 @@ export default function App() {
       pendingDifficultyRef.current = nextTier;
       setDossier(null);
       setLastVerifiedDossier(null);
+      setStagedPin(null);
+      setEscrowError(null);
       await voice.start(nextTier, activeChapterId, activeStory?.story_id);
     },
     [activeChapterId, activeStory?.story_id, busy, voice],
@@ -967,6 +1011,15 @@ export default function App() {
                   initialStats={sessionTierMeta ?? undefined}
                   npcCodename={activeChapter.npc_codename}
                   tactics={activeChapter.tactics}
+                />
+
+                <DealDeskStrip
+                  state={activeState}
+                  winThreshold={winThreshold}
+                  stagedPin={stagedPin}
+                  staging={escrowStaging}
+                  error={escrowError}
+                  onStageEscrow={(amount) => void handleStageEscrow(amount)}
                 />
 
                 {activeState &&

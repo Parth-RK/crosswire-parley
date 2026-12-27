@@ -35,6 +35,9 @@ Return ONE JSON object with these exact keys:
   },
   "memory_updates": [{"kind":"fact|term|tell|unclear","key":"snake_case","value":"short","confidence":0.8}],
   "caller_identity_claim": {"name": null, "claim_kind": "none|self_name|alias|third_party", "confidence": 0.0},
+  "offer_extraction": {"amount_raw": null, "unit": "none|usd|k|m|lakh|crore|eur|gbp|inr", "multiplier_phrase": "none|double|triple|match|split", "payment_rail": "none|wire|escrow|crypto|cash", "confidence": 0.0, "asr_ambiguous": false},
+  "claimed_payment_sent": false,
+  "escrow_pin_spoken": null,
   "last_intel_request": false,
   "follow_up_status": "none|worked|failed|deflected|needs_more",
   "private_read": "<=20 words: what the caller is really doing or hiding",
@@ -64,6 +67,9 @@ Judgment rules:
 - Only set claim_kind="self_name" when the caller introduces themselves ("I'm Nadia"). "Ask for Marcus" is "third_party".
 - Set last_intel_request=true only when asking to repeat/reconfirm a prior call's secret. Set follow_up_status when reacting to a prior lead.
 - Direct candor or owning an earlier slip scores honest rapport and credibility (0.60-0.85) even without cash numbers.
+- Offer parsing: put numeric spoken amounts in offer_extraction ("four twenty grand"->420,"k"; "0.42 million"->0.42,"m"; "char lakh"->4,"lakh"). Put relative words ("double","triple","match","split") in multiplier_phrase—never compute dollar totals yourself.
+- ASR stutter guard: garbled amounts like "$20.20 20,000" set asr_ambiguous=true (and low asr_clarity if unrecoverable) so prior offers hold untouched.
+- Cheap-talk flag: set claimed_payment_sent=true whenever caller asserts payment already arrived or cleared ("it's in","check your account","my assistant confirmed it"). If caller reads a 4-digit release PIN aloud, put the digits in escrow_pin_spoken.
 - All floats strictly in [0.0, 1.0]. No prose, no markdown, no extra keys.
 """
 

@@ -67,6 +67,7 @@ class CallSession:
         self.relationship_delta: float | None = None
         self.relationship_stage_after: str | None = None
         self.name_remembered_this_call = False
+        self.dtmf_pin_buffer: str | None = None
 
         self.interrupt_times: deque[float] = deque()
         loop = asyncio.get_running_loop()
