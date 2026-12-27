@@ -176,4 +176,38 @@ describe("AuctionTimer", () => {
       screen.queryByText(/is moving\. close the deal/i),
     ).not.toBeInTheDocument();
   });
+
+  it("resets local countdown offset when call stops before next server tick", () => {
+    const { rerender } = render(
+      <AuctionTimer
+        seconds={240}
+        totalSeconds={240}
+        running
+        socketStatus="live"
+        modeLabel="browser"
+        callStatus="ACTIVE"
+        npcCodename="Handler"
+        rivalLabel="line two"
+      />,
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(screen.getByRole("timer")).toHaveAccessibleName(/03:56 remaining/i);
+
+    rerender(
+      <AuctionTimer
+        seconds={240}
+        totalSeconds={240}
+        running={false}
+        socketStatus="standby"
+        modeLabel="ended"
+        callStatus="ACTIVE"
+        npcCodename="Handler"
+        rivalLabel="line two"
+      />,
+    );
+    expect(screen.getByRole("timer")).toHaveAccessibleName(/04:00 remaining/i);
+  });
 });

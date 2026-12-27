@@ -60,7 +60,12 @@ export function AuctionTimer({
   const active = running && (!callStatus || callStatus === "ACTIVE");
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setTick((current) =>
+        current.elapsed === 0 ? current : { synced, totalSeconds, elapsed: 0 },
+      );
+      return;
+    }
     const id = window.setInterval(() => {
       setTick((current) =>
         current.synced === synced && current.totalSeconds === totalSeconds
