@@ -45,11 +45,11 @@ class Settings(BaseSettings):
     twilio_phone_number: str = ""
     ui_token_secret: str = ""
 
-    # --- ElevenLabs v4 voice IDs (VOICE_ID-v4-SPEED_STABILITY_SIMILARITY) ---
-    voice_id_easy: str = "xxxxxxxx-v4-1.02_0.55_0.75"
-    voice_id_medium: str = "xxxxxxxx-v4-1.08_0.45_0.80"
-    voice_id_hard: str = "xxxxxxxx-v4-0.95_0.75_0.85"
-    voice_id_hell: str = "xxxxxxxx-v4-1.12_0.35_0.80"
+    # --- ElevenLabs v4 voice IDs (VOICE_ID-v4-SPEED_STABILITY_SIMILARITY); blank uses Twilio default ---
+    voice_id_easy: str = ""
+    voice_id_medium: str = ""
+    voice_id_hard: str = ""
+    voice_id_hell: str = ""
 
     # --- FinOps guardrails ---
     max_daily_seconds_per_caller: int = Field(default=600, gt=0)

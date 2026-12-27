@@ -91,6 +91,7 @@ async def test_twiml_renders_locked_conversation_relay_template(dev_app) -> None
     body = response.text
     assert "<ConversationRelay" in body
     assert 'ttsProvider="ElevenLabs"' in body
+    assert "voice=" not in body
     assert 'transcriptionProvider="Deepgram"' in body
     assert 'speechModel="nova-3-general"' in body
     assert 'language="multi"' in body
@@ -103,6 +104,30 @@ async def test_twiml_renders_locked_conversation_relay_template(dev_app) -> None
     assert 'name="difficulty" value="HELL"' in body
     assert 'name="client_type" value="browser_sdk"' in body
     assert "Aight, you got seven minutes" in body
+
+
+async def test_twiml_omits_placeholder_voice_and_emits_real_voice(dev_app) -> None:
+    app, client = dev_app
+    settings = app.state.container.settings
+    form = {
+        "CallSid": "CA-VOICE-TEST",
+        "From": "client:browser-user",
+        "caller_id": "browser-user",
+        "chapter_id": "the_broker",
+        "difficulty": "MEDIUM",
+        "client_type": "browser_sdk",
+    }
+
+    settings.voice_id_medium = "xxxxxxxx-v4-1.08_0.45_0.80"
+    placeholder_res = await client.post("/twiml", data=form)
+    assert placeholder_res.status_code == 200
+    assert 'ttsProvider="ElevenLabs"' in placeholder_res.text
+    assert "voice=" not in placeholder_res.text
+
+    settings.voice_id_medium = "abc123-v4-1.08_0.45_0.80"
+    real_res = await client.post("/twiml", data=form)
+    assert real_res.status_code == 200
+    assert 'voice="abc123-v4-1.08_0.45_0.80"' in real_res.text
 
 
 async def test_twiml_defaults_pstn_to_medium_and_voice_alias(dev_app) -> None:
@@ -184,7 +209,9 @@ async def test_call_status_records_duration_once(dev_app) -> None:
         "/twilio/call-status",
         data={"CallSid": "CA-STATUS", "CallDuration": "95"},
     )
-    assert first.status_code == 204
+    assert first.status_code == 200
+    assert first.headers["content-type"].startswith("application/xml")
+    assert "<Hangup/>" in first.text
     assert await container.finops_repo.get_daily_seconds_used("+14155550123") == 95
     assert container.registry.get("CA-STATUS") is None
 

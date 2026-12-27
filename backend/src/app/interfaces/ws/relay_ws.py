@@ -118,6 +118,8 @@ async def relay_socket(websocket: WebSocket) -> None:
             except (WebSocketDisconnect, RuntimeError):
                 break
             frame = parse_inbound_frame(raw_frame)
+            if session.closing:
+                continue
             if isinstance(frame, PromptFrame):
                 if frame.last and frame.voicePrompt.strip():
                     await orchestrator.submit_utterance(

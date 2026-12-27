@@ -496,7 +496,7 @@ class TurnOrchestrator:
             sink,
             final_line,
             last=True,
-            lang="en-US",
+            lang="multi",
             interruptible=False,
             preemptible=False,
         )

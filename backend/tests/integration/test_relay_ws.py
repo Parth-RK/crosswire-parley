@@ -149,3 +149,39 @@ def test_relay_websocket_roundtrip_and_ui_bus(tmp_path) -> None:
     assert text_frames[0]["token"] == "Fifty grand? "
     assert text_frames[0]["lang"] == "multi"
     assert text_frames[-1]["last"] is True
+
+
+async def test_websocket_relay_sink_drains_final_utterance_before_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.infrastructure.twilio import relay_schemas
+
+    events: list[Any] = []
+
+    class _FakeWS:
+        async def send_json(self, data: dict[str, Any]) -> None:
+            events.append(("send", data["type"]))
+
+        async def close(self) -> None:
+            events.append(("close", None))
+
+    async def _fake_sleep(seconds: float) -> None:
+        events.append(("sleep", round(seconds, 2)))
+
+    monkeypatch.setattr(relay_schemas.asyncio, "sleep", _fake_sleep)
+    sink = relay_schemas.WebSocketRelaySink(_FakeWS())
+    await sink.send_text(
+        "Deal. Write this down: the red ledger is under pier nine.",
+        last=True,
+        lang="multi",
+        interruptible=False,
+        preemptible=False,
+    )
+    await sink.end_call({"call_status": "WON"})
+    await sink.close()
+
+    assert events[0] == ("send", "text")
+    assert events[1][0] == "sleep" and events[1][1] >= 3.0
+    assert events[2] == ("send", "end")
+    assert events[3] == ("sleep", 1.5)
+    assert events[4] == ("close", None)

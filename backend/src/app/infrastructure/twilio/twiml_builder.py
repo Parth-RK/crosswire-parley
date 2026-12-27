@@ -25,7 +25,7 @@ def build_conversation_relay_twiml(
     chapter: ChapterProfile,
     base_url: str,
     relay_ws_url: str,
-    voice: str,
+    voice: str | None = None,
     greeting: str,
     difficulty: Difficulty,
     caller_id: str,
@@ -34,11 +34,16 @@ def build_conversation_relay_twiml(
     """Render the locked ConversationRelay TwiML template for a chapter."""
     action = quoteattr(f"{base_url}/twilio/call-status")
     hints = chapter.stt_hints or chapter.title
-    attributes = " ".join(
+    cleaned_voice = (voice or "").strip()
+    parts = [
+        f"url={quoteattr(relay_ws_url)}",
+        'ttsProvider="ElevenLabs"',
+    ]
+    # Omit placeholder or blank voice IDs so Twilio uses its default ElevenLabs voice (required for language="multi").
+    if cleaned_voice and not cleaned_voice.lower().startswith("xxxxxxxx-"):
+        parts.append(f"voice={quoteattr(cleaned_voice)}")
+    parts.extend(
         (
-            f"url={quoteattr(relay_ws_url)}",
-            'ttsProvider="ElevenLabs"',
-            f"voice={quoteattr(voice)}",
             'transcriptionProvider="Deepgram"',
             'speechModel="nova-3-general"',
             'language="multi"',
@@ -56,6 +61,7 @@ def build_conversation_relay_twiml(
             f"hints={quoteattr(hints)}",
         )
     )
+    attributes = " ".join(parts)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<Response>\n"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Literal, Protocol
 
@@ -107,8 +108,18 @@ def parse_inbound_frame(raw: Any) -> InboundFrame | None:
 class WebSocketRelaySink:
     """RelaySink adapter writing strictly typed ConversationRelay frames."""
 
-    def __init__(self, websocket: WebSocketLike) -> None:
+    def __init__(
+        self,
+        websocket: WebSocketLike,
+        *,
+        drain_before_end: bool = True,
+        close_grace_sec: float = 1.5,
+    ) -> None:
         self._ws = websocket
+        self._drain_before_end = drain_before_end
+        self._close_grace_sec = close_grace_sec
+        self._utterance_parts: list[str] = []
+        self._last_utterance = ""
 
     async def send_text(
         self,
@@ -121,6 +132,11 @@ class WebSocketRelaySink:
     ) -> None:
         if not last and not token:
             return
+        if token:
+            self._utterance_parts.append(token)
+        if last:
+            self._last_utterance = "".join(self._utterance_parts).strip()
+            self._utterance_parts.clear()
         frame = TextFrame(
             token=token,
             last=last,
@@ -131,8 +147,15 @@ class WebSocketRelaySink:
         await self._ws.send_json(frame.model_dump(exclude_none=True))
 
     async def end_call(self, handoff_data: dict[str, Any]) -> None:
+        # shortcut: estimated TTS drain wait; switch to ConversationRelay end_of_agent_speech events if exact timing is needed.
+        if self._drain_before_end and self._last_utterance:
+            words = len(self._last_utterance.split())
+            await asyncio.sleep(min(18.0, max(3.0, words / 2.2 + 2.5)))
+        self._last_utterance = ""
         frame = EndFrame(handoffData=json.dumps(handoff_data))
         await self._ws.send_json(frame.model_dump(exclude_none=True))
 
     async def close(self) -> None:
+        if self._close_grace_sec > 0:
+            await asyncio.sleep(self._close_grace_sec)
         await self._ws.close()

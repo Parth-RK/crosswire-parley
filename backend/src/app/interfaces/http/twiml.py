@@ -141,9 +141,11 @@ async def voice(
     )
 
 
+_HANGUP_TWIML = '<?xml version="1.0" encoding="UTF-8"?>\n<Response><Hangup/></Response>'
+
+
 @router.post(
     "/twilio/call-status",
-    status_code=204,
     dependencies=[Depends(require_twilio_signature)],
 )
 async def call_status(
@@ -151,11 +153,11 @@ async def call_status(
     session_repo: Annotated[SQLiteSessionRepo, Depends(get_session_repo)],
     registry: Annotated[SessionRegistry, Depends(get_registry)],
 ) -> Response:
-    """Persist Twilio's call duration and release the in-memory session."""
+    """Persist Twilio's call duration, release the session, and return hangup TwiML."""
     form = await request.form()
     call_sid = _first(form, "CallSid", "callSid")
     if not call_sid:
-        return Response(status_code=204)
+        return Response(content=_HANGUP_TWIML, media_type="application/xml")
 
     try:
         duration = int(float(_first(form, "CallDuration", "callDuration") or "0"))
@@ -164,4 +166,4 @@ async def call_status(
 
     await session_repo.record_call_duration(call_sid, max(0, duration))
     await registry.remove(call_sid)
-    return Response(status_code=204)
+    return Response(content=_HANGUP_TWIML, media_type="application/xml")
