@@ -132,6 +132,7 @@ class UIEvent(BaseModel):
     last_delta: StateDelta | None = None
     contradiction_detail: str | None = None
     evaluation_failed: bool = False
+    loss_fallout: str | None = None
 
 
 class StateVector(BaseModel):
@@ -169,6 +170,8 @@ class StateVector(BaseModel):
     last_audio_clarity_low: bool = False
     last_evaluation_failed: bool = False
     session_intel_sentence: str
+    session_story_id: str | None = None
+    session_lead_id: str | None = None
     intel_released: bool = False
     call_status: CallStatus = CallStatus.ACTIVE
 
@@ -189,7 +192,10 @@ class StateVector(BaseModel):
         return self.call_status is not CallStatus.ACTIVE
 
     def to_ui_event(
-        self, event: Literal["STATE_UPDATE", "SESSION_ENDED"] = "STATE_UPDATE"
+        self,
+        event: Literal["STATE_UPDATE", "SESSION_ENDED"] = "STATE_UPDATE",
+        *,
+        loss_fallout: str | None = None,
     ) -> UIEvent:
         rounded_delta = (
             StateDelta(
@@ -240,4 +246,5 @@ class StateVector(BaseModel):
             last_delta=rounded_delta,
             contradiction_detail=self.last_contradiction_detail,
             evaluation_failed=self.last_evaluation_failed,
+            loss_fallout=loss_fallout if event == "SESSION_ENDED" else None,
         )

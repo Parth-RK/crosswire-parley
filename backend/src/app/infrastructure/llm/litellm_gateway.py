@@ -154,3 +154,24 @@ class LiteLLMGateway:
         except Exception:
             logger.exception("Slow-path evaluator failed; using zero-penalty fallback")
             return failed_evaluation()
+
+    async def generate_story(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int = 900,
+    ) -> dict[str, Any]:
+        """Generate one custom StoryPack JSON object before dialing."""
+        response = await litellm.acompletion(
+            model=self.eval_model,
+            messages=messages,
+            response_format={"type": "json_object"},
+            temperature=0.7,
+            max_tokens=max_tokens,
+            **_thinking_kwargs(self.eval_model, self.disable_thinking),
+        )
+        try:
+            content = response.choices[0].message.content or ""
+        except (AttributeError, IndexError, TypeError) as exc:
+            raise EvaluatorParseError("story generator response missing message content") from exc
+        return extract_json_object(content)

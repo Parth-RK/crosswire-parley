@@ -555,6 +555,8 @@ def new_state(
     chapter: ChapterProfile,
     difficulty: Difficulty,
     session_intel_sentence: str,
+    session_story_id: str | None = None,
+    session_lead_id: str | None = None,
     returning_context: ReturningCallerContext | None = None,
     last_outcome: str | None = None,
 ) -> StateVector:
@@ -588,6 +590,8 @@ def new_state(
         caller_profile=CallerProfile(),
         caller_lies_detected=0,
         session_intel_sentence=session_intel_sentence,
+        session_story_id=session_story_id,
+        session_lead_id=session_lead_id,
         intel_released=False,
         call_status=CallStatus.ACTIVE,
     )

@@ -2,6 +2,7 @@ import type {
   ChaptersResponse,
   HealthResponse,
   SessionStatusResponse,
+  StoryPackSummary,
   VerifyIntelResponse,
 } from "../types/broker";
 
@@ -117,4 +118,37 @@ export async function verifyIntelArtifact(params: {
   }
 
   return payload as VerifyIntelResponse;
+}
+
+export async function generateCustomStory(params: {
+  chapterId: string;
+  callerId: string;
+  promptSeed: string;
+  signal?: AbortSignal;
+}): Promise<StoryPackSummary> {
+  const response = await fetch("/api/custom-story", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chapter_id: params.chapterId,
+      caller_id: params.callerId,
+      prompt_seed: params.promptSeed,
+    }),
+    signal: params.signal,
+  });
+
+  const payload = (await response.json().catch(() => null)) as
+    | StoryPackSummary
+    | { detail?: string }
+    | null;
+
+  if (!response.ok) {
+    const detail =
+      payload && typeof payload === "object" && "detail" in payload
+        ? String(payload.detail)
+        : `Story generation failed (${response.status})`;
+    throw new Error(detail);
+  }
+
+  return payload as StoryPackSummary;
 }

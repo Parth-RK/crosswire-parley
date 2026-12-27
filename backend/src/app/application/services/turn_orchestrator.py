@@ -25,6 +25,7 @@ from app.application.services.call_session import (
     SessionRegistry,
     TurnContext,
 )
+from app.application.services.story_resolver import StoryResolver
 from app.application.services.timers import AuctionTimer, IdleSilenceWatcher
 from app.domain.models.chapter import ChapterProfile
 from app.domain.models.evaluation import EvaluatorOutput, MemoryKind, failed_evaluation
@@ -45,7 +46,7 @@ from app.domain.services.psych_engine import (
     project_memory_flags,
 )
 from app.domain.services.sanitizer import StreamingSanitizer
-from app.domain.services.verifier import pick_artifact
+from app.domain.services.verifier import pick_artifact, pick_lead
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ class TurnOrchestrator:
         registry: SessionRegistry,
         ui_bus: UIEventBus,
         barge_in: BargeInHandler | None = None,
+        story_resolver: StoryResolver | None = None,
         idle_warn_sec: int = 15,
         idle_hangup_sec: int = 30,
         pstn_max_duration_sec: int = 240,
@@ -87,6 +89,7 @@ class TurnOrchestrator:
         self.registry = registry
         self.ui_bus = ui_bus
         self.barge_in = barge_in or BargeInHandler()
+        self.story_resolver = story_resolver or StoryResolver()
         self.idle_warn_sec = idle_warn_sec
         self.idle_hangup_sec = idle_hangup_sec
         self.pstn_max_duration_sec = pstn_max_duration_sec
@@ -102,16 +105,31 @@ class TurnOrchestrator:
         chapter_id: str | None,
         difficulty: Difficulty,
         client_type: ClientType,
+        story_id: str | None = None,
     ) -> CallSession:
-        """Load chapter & caller memory, create DB session, and build CallSession."""
+        """Load chapter, story & caller memory, create DB session, and build CallSession."""
         if self.registry.active_count >= self.registry.max_concurrent:
             raise SessionLimitError("global concurrency cap reached")
 
         chapter = self._resolve_chapter(chapter_id)
-        memory = await self.memory_repo.get_caller_memory(caller_id, chapter.chapter_id)
+        story = await self.story_resolver.resolve(
+            chapter, story_id=story_id, caller_id=caller_id
+        )
+        memory_key = chapter.memory_scope_key(story)
+        memory = (
+            await self.memory_repo.get_caller_memory(caller_id, memory_key)
+            if story is None or story.source != "custom"
+            else None
+        )
         existing = await self.session_repo.get_session(call_sid)
         if existing is None:
-            sentence = pick_artifact(chapter)
+            lead = pick_lead(chapter, story=story)
+            sentence = (
+                lead.sentence
+                if lead is not None
+                else pick_artifact(chapter, story=story)
+            )
+            lead_id = lead.lead_id if lead is not None else None
             await self.session_repo.create_session(
                 call_sid=call_sid,
                 caller_id=caller_id,
@@ -122,6 +140,8 @@ class TurnOrchestrator:
             )
         else:
             sentence = existing.session_intel_sentence
+            existing_lead = chapter.resolve_lead(sentence, story=story)
+            lead_id = existing_lead.lead_id if existing_lead is not None else None
 
         state = new_state(
             call_sid=call_sid,
@@ -129,6 +149,8 @@ class TurnOrchestrator:
             chapter=chapter,
             difficulty=difficulty,
             session_intel_sentence=sentence,
+            session_story_id=story.story_id if story is not None else None,
+            session_lead_id=lead_id,
             returning_context=memory,
         )
 
@@ -142,12 +164,16 @@ class TurnOrchestrator:
             )
 
         opening = chapter.resolve_opening_line(
-            difficulty, memory.last_outcome, memory.exposed_weaknesses
+            difficulty,
+            memory.last_outcome if memory is not None else None,
+            memory.exposed_weaknesses if memory is not None else None,
+            story=story,
         )
 
         session = CallSession(
             session_id=session_id,
             chapter=chapter,
+            story=story,
             state=state,
             client_type=client_type,
             caller_memory=memory,
@@ -241,6 +267,7 @@ class TurnOrchestrator:
             session.chapter,
             session.conversation_history,
             caller_memory=session.caller_memory,
+            story=session.story,
         )
 
         first_token_ms: int | None = None
@@ -380,6 +407,8 @@ class TurnOrchestrator:
             elapsed_sec=session.elapsed_sec,
             recent_history=session.conversation_history,
             interrupted_broker=session.interrupted_broker,
+            chapter=session.chapter,
+            story=session.story,
         )
         session.interrupted_broker = False
         try:
@@ -569,7 +598,9 @@ class TurnOrchestrator:
                 duration_sec=session.elapsed_sec,
                 intel_released=state.intel_released,
             )
-            if state.call_status is not CallStatus.ACTIVE:
+            if state.call_status is not CallStatus.ACTIVE and (
+                session.story is None or session.story.source != "custom"
+            ):
                 weaknesses = [
                     f"{e.key}: {e.value}"
                     for e in state.memory_entries
@@ -579,7 +610,7 @@ class TurnOrchestrator:
                     weaknesses.append(state.last_contradiction_detail)
                 await self.memory_repo.update_caller_memory(
                     session.caller_id,
-                    session.chapter.chapter_id,
+                    session.chapter.memory_scope_key(session.story),
                     outcome=state.call_status.value,
                     difficulty=state.difficulty.value,
                     aliases=[
@@ -596,8 +627,19 @@ class TurnOrchestrator:
     async def broadcast_state(
         self, session: CallSession, event: str = "STATE_UPDATE"
     ) -> None:
-        payload = session.state.to_ui_event(
+        resolved_event: Literal["STATE_UPDATE", "SESSION_ENDED"] = (
             "SESSION_ENDED" if event == "SESSION_ENDED" else "STATE_UPDATE"
+        )
+        loss_fallout = (
+            session.chapter.loss_fallout_line(
+                session.state.call_status.value, story=session.story
+            )
+            if resolved_event == "SESSION_ENDED"
+            and session.state.call_status not in (CallStatus.ACTIVE, CallStatus.WON)
+            else None
+        )
+        payload = session.state.to_ui_event(
+            resolved_event, loss_fallout=loss_fallout
         ).model_dump(mode="json")
         await self.ui_bus.broadcast(session.caller_id, payload)
         session.last_ui_broadcast = asyncio.get_running_loop().time()

@@ -6,7 +6,7 @@ import asyncio
 from collections import deque
 from dataclasses import dataclass, field
 
-from app.domain.models.chapter import ChapterProfile
+from app.domain.models.chapter import ChapterProfile, StoryPack
 from app.domain.models.state import (
     CallStatus,
     ClientType,
@@ -39,9 +39,11 @@ class CallSession:
         state: StateVector,
         client_type: ClientType,
         caller_memory: ReturningCallerContext | None = None,
+        story: StoryPack | None = None,
     ) -> None:
         self.session_id = session_id
         self.chapter = chapter
+        self.story = story
         self.state = state
         self.client_type = client_type
         self.caller_memory = caller_memory

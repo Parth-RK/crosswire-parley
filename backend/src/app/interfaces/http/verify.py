@@ -41,9 +41,11 @@ async def session_status_endpoint(
             "intel_released": False,
             "intel_verified": False,
         }
+    raw_story_id = record.final_state.get("session_story_id")
     return {
         "caller_id": record.caller_id,
         "chapter_id": record.chapter_id,
+        "story_id": raw_story_id if isinstance(raw_story_id, str) else None,
         "has_released_session": True,
         "call_sid": record.call_sid,
         "difficulty": record.difficulty,

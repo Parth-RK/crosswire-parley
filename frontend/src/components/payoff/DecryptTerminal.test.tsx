@@ -47,11 +47,14 @@ describe("DecryptTerminal", () => {
       }),
     );
 
+    const onReopenDossier = vi.fn();
     render(
       <DecryptTerminal
         {...baseProps}
         unlocked
         alreadyVerified
+        verdictCode="TRACE // ZURICH SHELL"
+        onReopenDossier={onReopenDossier}
         onVerified={onVerified}
       />,
     );
@@ -71,6 +74,9 @@ describe("DecryptTerminal", () => {
       });
     });
     expect(screen.getByText(/intel verified/i)).toBeInTheDocument();
+    expect(screen.getByText(/TRACE \/\/ ZURICH SHELL/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /open dossier/i }));
+    expect(onReopenDossier).toHaveBeenCalledTimes(1);
   });
 
   it("does not call onVerified when backend rejects submission", async () => {

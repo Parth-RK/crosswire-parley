@@ -19,6 +19,8 @@ interface DecryptTerminalProps {
   npcCodename: string;
   unlocked: boolean;
   alreadyVerified?: boolean;
+  verdictCode?: string;
+  onReopenDossier?: () => void;
   onVerified: (result: VerifyIntelResult) => void;
 }
 
@@ -30,6 +32,8 @@ export function DecryptTerminal({
   npcCodename,
   unlocked,
   alreadyVerified = false,
+  verdictCode,
+  onReopenDossier,
   onVerified,
 }: DecryptTerminalProps) {
   const [text, setText] = useState("");
@@ -165,22 +169,40 @@ export function DecryptTerminal({
         {similarity !== null && (
           <div
             className={[
-              "mt-3 flex items-start gap-2 border px-3 py-2 font-mono text-xs",
+              "mt-3 flex flex-wrap items-center justify-between gap-2 border px-3 py-2 font-mono text-xs",
               verified
                 ? "border-crt/50 bg-crt/10 text-crt"
                 : "border-alert/50 bg-alert/10 text-alert",
             ].join(" ")}
           >
-            {verified ? (
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-            ) : (
-              <ShieldX className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="flex items-start gap-2">
+              {verified ? (
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <ShieldX className="mt-0.5 h-4 w-4 shrink-0" />
+              )}
+              <div>
+                <span>
+                  {verified ? "INTEL VERIFIED // DEAL CLOSED" : "INTEL REJECTED"} —{" "}
+                  {similarity.toFixed(1)}% similarity
+                  {!verified && ` (${matchThreshold}% required)`}
+                </span>
+                {verified && verdictCode && (
+                  <div className="mt-0.5 text-[10px] uppercase tracking-[0.14em] text-crt/90">
+                    → {verdictCode}
+                  </div>
+                )}
+              </div>
+            </div>
+            {verified && onReopenDossier && (
+              <button
+                type="button"
+                onClick={onReopenDossier}
+                className="border border-crt/50 bg-crt/10 px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-crt transition hover:bg-crt/20"
+              >
+                Open Dossier
+              </button>
             )}
-            <span>
-              {verified ? "INTEL VERIFIED // DEAL CLOSED" : "INTEL REJECTED"} —{" "}
-              {similarity.toFixed(1)}% similarity
-              {!verified && ` (${matchThreshold}% required)`}
-            </span>
           </div>
         )}
 

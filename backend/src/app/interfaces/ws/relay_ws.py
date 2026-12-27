@@ -93,6 +93,7 @@ async def relay_socket(websocket: WebSocket) -> None:
     from_number = _first(parsed_setup.from_number)
     caller_id = _first(custom.get("caller_id"), from_number or "unknown")
     chapter_id = _first(custom.get("chapter_id")) or None
+    story_id = _first(custom.get("story_id")) or None
     client_type = _parse_client_type(custom.get("client_type"), from_number)
     difficulty = _parse_difficulty(custom.get("difficulty"))
 
@@ -102,6 +103,7 @@ async def relay_socket(websocket: WebSocket) -> None:
             session_id=session_id,
             caller_id=caller_id,
             chapter_id=chapter_id,
+            story_id=story_id,
             difficulty=difficulty,
             client_type=client_type,
         )

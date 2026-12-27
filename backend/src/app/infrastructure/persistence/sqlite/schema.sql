@@ -50,3 +50,16 @@ VALUES ('kill_switch_active', 'false');
 
 CREATE INDEX IF NOT EXISTS idx_sessions_caller
     ON call_sessions(caller_id, chapter_id, created_at DESC);
+
+-- 5. On-demand caller-scoped custom plots (24h TTL, server-only full JSON)
+CREATE TABLE IF NOT EXISTS custom_stories (
+    story_id    TEXT PRIMARY KEY,
+    caller_id   TEXT NOT NULL,
+    chapter_id  TEXT NOT NULL,
+    story_json  TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    expires_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_stories_owner
+    ON custom_stories(caller_id, chapter_id, expires_at);

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from app.application.prompts.fast_prompt import trim_history
+from app.domain.models.chapter import ChapterProfile, StoryPack
 from app.domain.models.evaluation import MemoryKind
 from app.domain.models.state import StateVector
 
@@ -91,6 +92,8 @@ def build_slow_messages(
     elapsed_sec: int,
     recent_history: Iterable[dict[str, str]] = (),
     interrupted_broker: bool = False,
+    chapter: ChapterProfile | None = None,
+    story: StoryPack | None = None,
 ) -> list[dict[str, str]]:
     """Build the Slow-path analyst messages from typed memory + recent transcript."""
     trimmed = trim_history(recent_history, max_messages=6)
@@ -101,7 +104,25 @@ def build_slow_messages(
     history_lines = [f"{m.get('role', 'user')}: {m.get('content', '')}" for m in trimmed]
     facts_str, terms_str, tells_str, unclear_str = _format_entries(previous_state)
 
+    active_story = story or (chapter.default_story() if chapter is not None else None)
+    brief = (
+        active_story.brief
+        if active_story is not None
+        else (chapter.story if chapter is not None else None)
+    )
+    case_scope_lines: list[str] = []
+    if brief is not None:
+        case_scope_lines.append(f"CASE SCOPE: {brief.case_code} | {brief.situation}")
+        if brief.domain_scope:
+            case_scope_lines.append(f"DOMAIN BOUNDARY: {brief.domain_scope}")
+        case_scope_lines.append(
+            "EVAL RULE: Claims fitting this case are valid cover or bargaining. "
+            "Invented unrelated crimes or out-of-world questions score as HEDGING_OR_STALL "
+            "with credibility <= 0.30 and a probe_target steering back to the real case."
+        )
+
     context = [
+        *case_scope_lines,
         f"DIFFICULTY: {previous_state.difficulty.value} | TURN: {previous_state.turn_count} | ELAPSED: {elapsed_sec}s | TIME_LEFT: {previous_state.time_remaining_sec}s",
         f"ACTIVE_TACTIC: {previous_state.active_tactic.value} | ARCHETYPE: {previous_state.caller_profile.archetype.value}",
         f"INTERRUPTED_REPEATEDLY: {str(interrupted_broker).lower()}",

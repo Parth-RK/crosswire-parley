@@ -103,6 +103,11 @@ export function PostLossDebrief({
             )}
           </div>
           <p className="mt-1 text-sm leading-relaxed text-noir-300">{advice}</p>
+          {state.loss_fallout && (
+            <p className="mt-2.5 border-l-2 border-alert bg-noir-950/70 px-3 py-2 text-sm leading-relaxed text-noir-100">
+              {state.loss_fallout}
+            </p>
+          )}
           {state.reason_tags && state.reason_tags.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10px]">
               {state.reason_tags.map((tag) => (

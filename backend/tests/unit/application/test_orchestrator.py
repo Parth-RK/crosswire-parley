@@ -43,13 +43,14 @@ from app.domain.services.psych_engine import new_state
 async def test_stale_evaluator_merges_only_memory_flags(
     broker_profile: ChapterProfile,
 ) -> None:
+    ui_bus = InMemoryUIEventBus()
     orchestrator = TurnOrchestrator(
         llm=FakeLLMGateway(),
         chapters=InMemoryChapterCatalog([broker_profile]),
         session_repo=InMemorySessionRepo(),
         memory_repo=InMemoryMemoryRepo(),
         registry=SessionRegistry(max_concurrent=3),
-        ui_bus=InMemoryUIEventBus(),
+        ui_bus=ui_bus,
     )
     session = await orchestrator.bootstrap_session(
         call_sid="CA-RACE",
@@ -97,13 +98,14 @@ async def test_terminal_frames_are_uninterruptible(
     tactic: str,
     expected_fragment: str,
 ) -> None:
+    ui_bus = InMemoryUIEventBus()
     orchestrator = TurnOrchestrator(
         llm=FakeLLMGateway(),
         chapters=InMemoryChapterCatalog([broker_profile]),
         session_repo=InMemorySessionRepo(),
         memory_repo=InMemoryMemoryRepo(),
         registry=SessionRegistry(max_concurrent=3),
-        ui_bus=InMemoryUIEventBus(),
+        ui_bus=ui_bus,
     )
     session = await orchestrator.bootstrap_session(
         call_sid=f"CA-TERM-{status}",
@@ -133,6 +135,19 @@ async def test_terminal_frames_are_uninterruptible(
     assert sink.sent[-1]["type"] == "end"
     assert sink.closed is True
 
+    ended_events = [
+        payload
+        for _, payload in ui_bus.events
+        if payload.get("event") == "SESSION_ENDED"
+    ]
+    assert ended_events
+    if status == "WON":
+        assert ended_events[-1]["loss_fallout"] is None
+    else:
+        assert ended_events[-1]["loss_fallout"] == broker_profile.loss_fallout_line(
+            status, story=broker_profile.default_story()
+        )
+
 
 def test_fast_and_slow_prompts_hydrate_from_chapter(
     broker_profile: ChapterProfile,
@@ -149,8 +164,13 @@ def test_fast_and_slow_prompts_hydrate_from_chapter(
     assert "The Broker" in prompt
     assert "Cold Eastern European" in prompt
     assert "Final Test" in prompt
+    assert "FILE 09 // MERIDIAN CLEARING" in prompt
+    assert "Layer 03 — The Wire" in prompt
     assert "win threshold" not in prompt.lower()
     assert state.session_intel_sentence not in prompt
+    lead = broker_profile.resolve_lead(state.session_intel_sentence)
+    assert lead is not None
+    assert lead.epilogue not in prompt
     assert len(prompt.split()) < 450
 
     win_state = state.model_copy(update={"active_tactic": TacticID.RELEASE_INTEL})
@@ -170,8 +190,11 @@ def test_fast_and_slow_prompts_hydrate_from_chapter(
         caller_transcript="My partner Sarah is wiring the cash.",
         elapsed_sec=42,
         recent_history=[{"role": "assistant", "content": "Why should I trust you?"}],
+        chapter=broker_profile,
     )
     assert slow[0]["role"] == "system"
+    assert "CASE SCOPE:" in slow[1]["content"]
+    assert "DOMAIN BOUNDARY:" in slow[1]["content"]
     assert "FIXED FACTS:" in slow[1]["content"]
     assert "OPEN TERMS:" in slow[1]["content"]
     assert "DIFFICULTY: HARD" in slow[1]["content"]

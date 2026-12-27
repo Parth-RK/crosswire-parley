@@ -69,6 +69,7 @@ export interface BrokerState {
   last_delta: StateDelta | null;
   contradiction_detail: string | null;
   evaluation_failed: boolean;
+  loss_fallout?: string | null;
 }
 
 type TacticID = string;
@@ -80,9 +81,40 @@ export type SocketStatus =
   | "retrying"
   | "auth-error";
 
+export interface StoryAngle {
+  label: string;
+  hint: string;
+}
+
+export interface StoryBrief {
+  case_code: string;
+  hook: string;
+  player_role: string;
+  situation: string;
+  objective: string;
+  rival_threat: string;
+  cover_angles: StoryAngle[];
+}
+
+export interface TierOverlayView {
+  tier_label: string;
+  tier_stakes: string;
+}
+
+export interface StoryPackSummary {
+  story_id: string;
+  source: "preset" | "custom";
+  title: string;
+  brief: StoryBrief;
+  tier_overlays: Partial<Record<Difficulty, TierOverlayView>>;
+  expires_at?: string;
+}
+
 export interface DifficultyMetadata {
   label: string;
   tagline: string;
+  tier_label?: string;
+  tier_stakes?: string;
   time_limit_sec: number;
   win_threshold: number;
   compliance: number;
@@ -109,6 +141,11 @@ export interface ChapterSummary {
   artifact_label: string;
   artifact_match_threshold: number;
   briefing_steps: string[];
+  allows_custom_story?: boolean;
+  default_story_id?: string;
+  custom_story_examples?: string[];
+  stories?: StoryPackSummary[];
+  story?: StoryBrief | null;
   difficulties: Record<Difficulty, DifficultyMetadata>;
   tactics: Record<string, TacticMetadata>;
 }
@@ -126,6 +163,11 @@ export interface Dossier {
   top_vulnerability: string;
   next_tier: string;
   call_status: string;
+  case_code?: string;
+  verdict_code?: string;
+  consequence_stamp?: string;
+  epilogue?: string;
+  next_hook?: string;
 }
 
 export interface VerifyIntelResponse {
@@ -137,6 +179,7 @@ export interface VerifyIntelResponse {
 export interface SessionStatusResponse {
   caller_id: string;
   chapter_id: string | null;
+  story_id?: string | null;
   has_released_session: boolean;
   call_sid?: string;
   difficulty?: Difficulty;

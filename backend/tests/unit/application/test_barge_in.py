@@ -89,5 +89,5 @@ async def test_empty_barge_in_removes_unplayed_assistant_message(
     assert len(assistant_messages) == 1
     assert (
         assistant_messages[0]["content"]
-        == broker_profile.difficulty_config(Difficulty.MEDIUM).opening_line
+        == broker_profile.resolve_opening_line(Difficulty.MEDIUM)
     )

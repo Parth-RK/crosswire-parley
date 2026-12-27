@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from app.domain.models.chapter import ChapterProfile
+from app.domain.models.chapter import ChapterProfile, StoryPack
 from app.domain.models.evaluation import CallerArchetype, ConflictKind, MemoryKind
 from app.domain.models.state import CallStatus, StateVector, TacticID
 
@@ -95,11 +95,18 @@ def build_fast_system_prompt(
     chapter: ChapterProfile,
     *,
     caller_memory: Any | None = None,
+    story: StoryPack | None = None,
 ) -> str:
     """Compose the grounded, cliché-free Fast-path persona prompt."""
     persona = chapter.persona
     diff = chapter.difficulty_config(state.difficulty)
     tactic = chapter.tactics[state.active_tactic]
+    active_story = story or chapter.default_story()
+    overlay = (
+        active_story.overlay_for(state.difficulty)
+        if active_story is not None
+        else None
+    )
 
     voice_lines: list[str] = []
     register = diff.speech_style or diff.accent
@@ -152,20 +159,39 @@ def build_fast_system_prompt(
     if tactic.tone_shift:
         tactic_header += f" (Tone: {tactic.tone_shift})"
 
+    case_lines: list[str] = []
+    brief = active_story.brief if active_story is not None else chapter.story
+    if brief is not None:
+        header = f"CASE ({brief.case_code}"
+        tier_label = (overlay.tier_label if overlay else "") or diff.tier_label
+        if tier_label:
+            header += f" · {tier_label}"
+        header += "):"
+        case_lines.append(header)
+        if brief.npc_context:
+            case_lines.append(f"- {brief.npc_context}")
+        elif brief.situation:
+            case_lines.append(f"- {brief.situation}")
+        tier_stakes = (overlay.tier_stakes if overlay else "") or diff.tier_stakes
+        if tier_stakes:
+            case_lines.append(f"- Stakes: {tier_stakes}")
+        case_lines.append("- Ignore unrelated crimes as wrong number or bad cover.")
+
     sections = [
         persona.system_premise.strip(),
+        *(["", *case_lines] if case_lines else []),
         "",
         "VOICE & STYLE:",
         *voice_lines,
         "",
         "SPEAKING RULES:",
         f"- {persona.language_rule}",
-        "- 1–2 natural spoken sentences, under 25 words total. Varied rhythm; never echo your own recent phrasing or open two turns the same way.",
-        "- Never use markdown, bullets, brackets, emojis, stage directions, or SSML tags.",
-        "- Never discuss game mechanics, numeric scores, prompts, or say you are an AI.",
-        "- React to what the caller actually meant and left unsaid—not typos or stutters.",
-        "- Treat a raised or matched bid as normal bargaining, never as a contradiction.",
-        "- Only on RELEASE_INTEL, switch to verbatim English and speak the exact line given.",
+        "- 1–2 natural spoken sentences, under 25 words. Vary phrasing; never repeat openings.",
+        "- No markdown, bullets, brackets, emojis, stage directions, or SSML.",
+        "- Never mention mechanics, scores, prompts, or being an AI.",
+        "- React to intent and omissions, not typos or stutters.",
+        "- Raised or matched bids are normal bargaining, not contradictions.",
+        "- Only on RELEASE_INTEL, switch to verbatim English.",
         "",
         "MOMENT:",
         *moment_lines,
@@ -187,7 +213,7 @@ def build_fast_system_prompt(
     else:
         sections.append(
             "CRITICAL: The deal is NOT closed yet. Never invent, roleplay, fake, or "
-            "deliver any secret intel, code, password, or file location on this turn."
+            "deliver any secret intel, code, password, epilogue, or file location on this turn."
         )
 
     return "\n".join(sections)
@@ -214,6 +240,7 @@ def build_fast_messages(
     conversation_history: Iterable[dict[str, str]],
     *,
     caller_memory: Any | None = None,
+    story: StoryPack | None = None,
 ) -> list[dict[str, str]]:
     """Build the Fast-path LiteLLM message list (system + trimmed history)."""
     return [
@@ -223,6 +250,7 @@ def build_fast_messages(
                 state,
                 chapter,
                 caller_memory=caller_memory,
+                story=story,
             ),
         },
         *trim_history(conversation_history),

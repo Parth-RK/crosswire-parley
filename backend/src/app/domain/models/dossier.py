@@ -20,3 +20,8 @@ class PsychologicalDossier(BaseModel):
     top_vulnerability: str
     next_tier: str
     call_status: str
+    case_code: str = ""
+    verdict_code: str = ""
+    consequence_stamp: str = ""
+    epilogue: str = ""
+    next_hook: str = ""

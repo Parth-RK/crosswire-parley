@@ -117,18 +117,25 @@ export function DossierModal({
 
         <div className="relative flex items-start justify-between gap-4 border-b border-crt/25 px-5 py-4 sm:px-7">
           <div>
-            <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.24em] text-crt/80">
+            <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.24em] text-crt/90">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Psychological Dossier
+              {dossier.verdict_code || "Psychological Dossier"}
             </div>
             <h2
               id="dossier-modal-title"
               className="mt-2 font-display text-3xl tracking-[0.1em] text-white sm:text-4xl"
             >
-              INTEL VERIFIED{" "}
-              <span className="text-crt">// DEAL CLOSED</span>
+              {dossier.consequence_stamp ? (
+                dossier.consequence_stamp
+              ) : (
+                <>
+                  INTEL VERIFIED{" "}
+                  <span className="text-crt">// DEAL CLOSED</span>
+                </>
+              )}
             </h2>
             <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.16em] text-noir-400">
+              {dossier.case_code ? `${dossier.case_code} — ` : ""}
               {dossier.difficulty} MODE — {formatDuration(dossier.duration_sec)}{" "}
               — {similarity.toFixed(1)}% MATCH
             </p>
@@ -143,6 +150,19 @@ export function DossierModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {dossier.epilogue && (
+          <div className="relative border-b border-noir-700/80 px-5 py-4 sm:px-7">
+            <div className="border-l-2 border-crt bg-noir-950/75 px-4 py-3">
+              <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-crt/90">
+                Case Outcome
+              </div>
+              <p className="mt-1.5 text-sm leading-relaxed text-noir-100">
+                {dossier.epilogue}
+              </p>
+            </div>
+          </div>
+        )}
 
         <div className="relative grid gap-4 px-5 py-5 sm:grid-cols-3 sm:px-7">
           <div className="border border-noir-700 bg-noir-950/60 px-3 py-3">
@@ -213,31 +233,38 @@ export function DossierModal({
           )}
         </div>
 
-        <div className="relative flex flex-wrap items-center justify-between gap-3 border-t border-noir-700 px-5 py-4 sm:px-7">
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500">
-            outcome: {titleCase(dossier.call_status)}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            {onEscalate && isDifficulty(dossier.next_tier) && (
+        <div className="relative space-y-3 border-t border-noir-700 px-5 py-4 sm:px-7">
+          {dossier.next_hook && (
+            <p className="font-mono text-[11px] leading-relaxed text-gold">
+              {dossier.next_hook}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500">
+              outcome: {titleCase(dossier.call_status)}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {onEscalate && isDifficulty(dossier.next_tier) && (
+                <button
+                  type="button"
+                  onClick={() => onEscalate(dossier.next_tier as Difficulty)}
+                  className="inline-flex items-center gap-2 border border-gold/70 bg-gold/15 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-gold transition hover:bg-gold/25"
+                >
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                  {dossier.next_tier === dossier.difficulty
+                    ? `Replay ${dossier.difficulty}`
+                    : `Escalate to ${dossier.next_tier}`}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => onEscalate(dossier.next_tier as Difficulty)}
-                className="inline-flex items-center gap-2 border border-gold/70 bg-gold/15 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-gold transition hover:bg-gold/25"
+                onClick={onClose}
+                className="inline-flex items-center gap-2 border border-crt/60 bg-crt/10 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-crt transition hover:bg-crt/20"
               >
-                <ArrowUpRight className="h-3.5 w-3.5" />
-                {dossier.next_tier === dossier.difficulty
-                  ? `Replay ${dossier.difficulty}`
-                  : `Escalate to ${dossier.next_tier}`}
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Close Dossier
               </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex items-center gap-2 border border-crt/60 bg-crt/10 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-crt transition hover:bg-crt/20"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Close Dossier
-            </button>
+            </div>
           </div>
         </div>
       </div>

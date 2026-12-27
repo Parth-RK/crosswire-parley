@@ -30,6 +30,7 @@ def build_conversation_relay_twiml(
     difficulty: Difficulty,
     caller_id: str,
     client_type: ClientType,
+    story_id: str | None = None,
 ) -> str:
     """Render the locked ConversationRelay TwiML template for a chapter."""
     action = quoteattr(f"{base_url}/twilio/call-status")
@@ -62,12 +63,18 @@ def build_conversation_relay_twiml(
         )
     )
     attributes = " ".join(parts)
+    story_param = (
+        f'      <Parameter name="story_id" value={quoteattr(story_id)} />\n'
+        if story_id
+        else ""
+    )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<Response>\n"
         f"  <Connect action={action}>\n"
         f"    <ConversationRelay {attributes}>\n"
         f'      <Parameter name="chapter_id" value={quoteattr(chapter.chapter_id)} />\n'
+        f"{story_param}"
         f'      <Parameter name="difficulty" value={quoteattr(difficulty.value)} />\n'
         f'      <Parameter name="caller_id" value={quoteattr(caller_id)} />\n'
         f'      <Parameter name="client_type" value={quoteattr(client_type.value)} />\n'

@@ -112,3 +112,19 @@ class FlagRepo(Protocol):
     async def is_kill_switch_active(self) -> bool: ...
 
     async def set_kill_switch(self, active: bool) -> None: ...
+
+
+class CustomStoryRepo(Protocol):
+    async def save_custom_story(
+        self,
+        *,
+        story_id: str,
+        caller_id: str,
+        chapter_id: str,
+        story_json: str,
+        expires_at: str,
+    ) -> None: ...
+
+    async def get_custom_story(
+        self, story_id: str, caller_id: str
+    ) -> str | None: ...

@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     # --- Anti-fraud & rate limits ---
     max_concurrent_calls: int = Field(default=3, gt=0)
     token_rate_limit_per_hour: int = Field(default=10, gt=0)
+    story_rate_limit_per_hour: int = Field(default=5, gt=0)
     pstn_max_duration_sec: int = Field(default=240, gt=0)
 
     @field_validator("public_host")

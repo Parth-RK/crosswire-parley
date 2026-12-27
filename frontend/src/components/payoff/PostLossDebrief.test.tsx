@@ -77,4 +77,26 @@ describe("PostLossDebrief", () => {
     );
     expect(onRetry).toHaveBeenCalledWith("HARD");
   });
+
+  it("renders in-world loss fallout when provided", () => {
+    render(
+      <PostLossDebrief
+        state={makeLossState({
+          call_status: "LOST_SOLD_TO_RIVAL",
+          loss_fallout: "Line two cleared the transfer while you stalled.",
+        })}
+        difficulty="MEDIUM"
+        winThreshold={0.85}
+        npcCodename="Handler"
+        rivalLabel="line two"
+        tactics={{}}
+        busy={false}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(/line two cleared the transfer while you stalled/i),
+    ).toBeInTheDocument();
+  });
 });

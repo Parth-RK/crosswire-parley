@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException, Request, status
 from app.application.ports.chapters import ChapterCatalog
 from app.application.services.call_session import SessionRegistry
 from app.application.services.finops_guard import FinOpsGuard
+from app.application.services.story_resolver import GenerateStoryService, StoryResolver
 from app.application.services.verify_artifact import VerifyArtifactService
 from app.bootstrap.config import Settings
 from app.bootstrap.container import AppContainer
@@ -53,6 +54,24 @@ def get_verify_service(
     container: Annotated[AppContainer, Depends(get_container)],
 ) -> VerifyArtifactService:
     return container.verify_artifact
+
+
+def get_story_resolver(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> StoryResolver:
+    return container.story_resolver
+
+
+def get_generate_story_service(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> GenerateStoryService:
+    return container.generate_story
+
+
+def get_story_limiter(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> SlidingWindowRateLimiter:
+    return container.story_limiter
 
 
 def get_session_repo(

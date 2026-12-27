@@ -6,10 +6,12 @@ import {
   Loader2,
   Lock,
   PhoneCall,
+  Plus,
   Radio,
   RefreshCcw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 
 import { AuctionTimer } from "./components/dialer/AuctionTimer";
@@ -25,7 +27,7 @@ import { useCallerId } from "./hooks/useCallerId";
 import { useChapters } from "./hooks/useChapters";
 import { useHealth } from "./hooks/useHealth";
 import { useTwilioVoice } from "./hooks/useTwilioVoice";
-import { fetchSessionStatus } from "./services/api";
+import { fetchSessionStatus, generateCustomStory } from "./services/api";
 import {
   formatDuration,
   formatTimestamp,
@@ -36,6 +38,7 @@ import type {
   CallStatus,
   Difficulty,
   SessionStatusResponse,
+  StoryPackSummary,
   VerifyIntelResult,
 } from "./types/broker";
 
@@ -125,7 +128,15 @@ export default function App() {
   const { health, error: healthError } = useHealth();
   const [difficulty, setDifficulty] = useState<Difficulty | null>(null);
   const [callDifficulty, setCallDifficulty] = useState<Difficulty | null>(null);
+  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
+  const [customStory, setCustomStory] = useState<StoryPackSummary | null>(null);
+  const [customDrawerOpen, setCustomDrawerOpen] = useState(false);
+  const [customSeed, setCustomSeed] = useState("");
+  const [generatingStory, setGeneratingStory] = useState(false);
+  const [storyGenError, setStoryGenError] = useState<string | null>(null);
   const [dossier, setDossier] = useState<VerifyIntelResult | null>(null);
+  const [lastVerifiedDossier, setLastVerifiedDossier] =
+    useState<VerifyIntelResult | null>(null);
   const [sessionStatus, setSessionStatus] =
     useState<SessionStatusResponse | null>(null);
 
@@ -170,7 +181,12 @@ export default function App() {
     );
     setCallDifficulty(null);
     pendingDifficultyRef.current = null;
+    setSelectedStoryId(activeChapter.default_story_id ?? activeChapter.stories?.[0]?.story_id ?? null);
+    setCustomStory(null);
+    setCustomDrawerOpen(false);
+    setStoryGenError(null);
     setDossier(null);
+    setLastVerifiedDossier(null);
   }, [activeChapterId, activeChapter]);
 
   const activeState =
@@ -298,24 +314,88 @@ export default function App() {
   // Once a live or terminal call state is present, only that call controls unlock; history is reload fallback.
   const unlocked = activeState ? unlockedFromLive : unlockedFromHistory;
 
+  const presetStories = activeChapter?.stories ?? [];
+  const activeStory: StoryPackSummary | null = (() => {
+    if (customStory && selectedStoryId === customStory.story_id) {
+      return customStory;
+    }
+    if (presetStories.length === 0) return null;
+    return (
+      presetStories.find((item) => item.story_id === selectedStoryId) ??
+      presetStories.find((item) => item.story_id === activeChapter?.default_story_id) ??
+      presetStories[0]
+    );
+  })();
+  const activeBrief = activeStory?.brief ?? activeChapter?.story ?? null;
+  const activeTierOverlay =
+    selectedDifficulty && activeStory?.tier_overlays?.[selectedDifficulty]
+      ? activeStory.tier_overlays[selectedDifficulty]
+      : undefined;
+  const activeTierLabel =
+    activeTierOverlay?.tier_label || tierMeta?.tier_label || "";
+  const activeTierStakes =
+    activeTierOverlay?.tier_stakes || tierMeta?.tier_stakes || "";
+  const sessionTierOverlay =
+    sessionDifficulty && activeStory?.tier_overlays?.[sessionDifficulty]
+      ? activeStory.tier_overlays[sessionDifficulty]
+      : undefined;
+  const sessionTierLabel =
+    sessionTierOverlay?.tier_label || sessionTierMeta?.tier_label || "";
+
   const handleStart = useCallback(async () => {
     if (!activeChapterId || !selectedDifficulty) return;
     pendingDifficultyRef.current = selectedDifficulty;
     setDossier(null);
-    await voice.start(selectedDifficulty, activeChapterId);
-  }, [selectedDifficulty, activeChapterId, voice]);
+    setLastVerifiedDossier(null);
+    await voice.start(selectedDifficulty, activeChapterId, activeStory?.story_id);
+  }, [selectedDifficulty, activeChapterId, activeStory?.story_id, voice]);
+
+  const handleGenerateCustom = useCallback(
+    async (seedOverride?: string) => {
+      if (!activeChapterId || busy || generatingStory) return;
+      const seed = (seedOverride ?? customSeed).trim();
+      if (!seed) {
+        setStoryGenError("Enter a short premise or click a vibe chip.");
+        return;
+      }
+      setGeneratingStory(true);
+      setStoryGenError(null);
+      try {
+        const created = await generateCustomStory({
+          chapterId: activeChapterId,
+          callerId,
+          promptSeed: seed,
+        });
+        setCustomStory(created);
+        setSelectedStoryId(created.story_id);
+        setCustomDrawerOpen(false);
+        setCustomSeed("");
+      } catch (caught) {
+        setStoryGenError(
+          caught instanceof Error ? caught.message : String(caught),
+        );
+      } finally {
+        setGeneratingStory(false);
+      }
+    },
+    [activeChapterId, busy, callerId, customSeed, generatingStory],
+  );
 
   const handleNewIdentity = useCallback(() => {
     if (busy) return;
     setCallDifficulty(null);
     pendingDifficultyRef.current = null;
+    setCustomStory(null);
+    setSelectedStoryId(activeChapter?.default_story_id ?? presetStories[0]?.story_id ?? null);
     setDossier(null);
+    setLastVerifiedDossier(null);
     setSessionStatus(null);
     rotateCallerId();
-  }, [busy, rotateCallerId]);
+  }, [busy, activeChapter?.default_story_id, presetStories, rotateCallerId]);
 
   const handleVerified = useCallback((result: VerifyIntelResult) => {
     setDossier(result);
+    setLastVerifiedDossier(result);
     setSessionStatus((prev) =>
       prev ? { ...prev, intel_verified: true } : prev,
     );
@@ -327,9 +407,10 @@ export default function App() {
       setDifficulty(nextTier);
       pendingDifficultyRef.current = nextTier;
       setDossier(null);
-      await voice.start(nextTier, activeChapterId);
+      setLastVerifiedDossier(null);
+      await voice.start(nextTier, activeChapterId, activeStory?.story_id);
     },
-    [activeChapterId, busy, voice],
+    [activeChapterId, activeStory?.story_id, busy, voice],
   );
 
   const elapsedSec = activeState
@@ -532,20 +613,259 @@ export default function App() {
                 </section>
 
                 <section className="animate-rise-in border border-noir-600 bg-noir-900/70 px-4 py-4">
-                  <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.24em] text-noir-500">
-                    <ShieldCheck className="h-3.5 w-3.5 text-crt/70" />
-                    counter-intel brief
-                  </div>
-                  <ol className="mt-3 space-y-2 text-sm leading-relaxed text-noir-300">
-                    {activeChapter.briefing_steps.map((step, index) => (
-                      <li key={step} className="flex gap-2">
-                        <span className="font-mono text-[10px] text-crt">
-                          {String(index + 1).padStart(2, "0")}
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.2em]">
+                    <span className="flex items-center gap-2 text-crt">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      {activeBrief?.case_code || "counter-intel brief"}
+                      {activeStory?.source === "custom" && (
+                        <span className="border border-gold/50 bg-gold/10 px-1.5 py-0.5 text-[10px] tracking-[0.12em] text-gold">
+                          Generated
                         </span>
-                        <span>{step}</span>
-                      </li>
-                    ))}
-                  </ol>
+                      )}
+                    </span>
+                    {activeTierLabel && (
+                      <span className="border border-noir-600 bg-noir-950/70 px-2 py-0.5 text-noir-300">
+                        {activeTierLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  {(presetStories.length > 1 || activeChapter.allows_custom_story) && (
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5 border-b border-noir-800 pb-3 font-mono text-[10px] uppercase tracking-[0.12em]">
+                      {presetStories.map((story) => {
+                        const selected =
+                          !customDrawerOpen &&
+                          activeStory?.story_id === story.story_id;
+                        return (
+                          <button
+                            key={story.story_id}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setSelectedStoryId(story.story_id);
+                              setCustomDrawerOpen(false);
+                              setStoryGenError(null);
+                            }}
+                            className={[
+                              "border px-2.5 py-1 transition disabled:cursor-not-allowed disabled:opacity-40",
+                              selected
+                                ? "border-crt/60 bg-crt/10 text-crt"
+                                : "border-noir-700 bg-noir-950/60 text-noir-400 hover:border-noir-500 hover:text-noir-200",
+                            ].join(" ")}
+                          >
+                            {story.title}
+                          </button>
+                        );
+                      })}
+                      {customStory && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setSelectedStoryId(customStory.story_id);
+                            setCustomDrawerOpen(false);
+                          }}
+                          className={[
+                            "border px-2.5 py-1 transition disabled:cursor-not-allowed disabled:opacity-40",
+                            !customDrawerOpen &&
+                            activeStory?.story_id === customStory.story_id
+                              ? "border-gold/60 bg-gold/15 text-gold"
+                              : "border-noir-700 bg-noir-950/60 text-noir-400 hover:border-gold/40 hover:text-gold",
+                          ].join(" ")}
+                        >
+                          {customStory.title}
+                        </button>
+                      )}
+                      {activeChapter.allows_custom_story && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setCustomDrawerOpen((open) => !open);
+                            setStoryGenError(null);
+                          }}
+                          className={[
+                            "inline-flex items-center gap-1 border px-2.5 py-1 transition disabled:cursor-not-allowed disabled:opacity-40",
+                            customDrawerOpen
+                              ? "border-gold/70 bg-gold/15 text-gold"
+                              : "border-noir-600 bg-noir-850/70 text-noir-300 hover:border-gold/50 hover:text-gold",
+                          ].join(" ")}
+                        >
+                          <Plus className="h-3 w-3" />
+                          Custom
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {customDrawerOpen && (
+                    <div className="mt-3 space-y-2.5 border border-gold/35 bg-noir-950/80 px-3 py-3">
+                      <label
+                        htmlFor="custom-story-seed"
+                        className="block font-mono text-[10px] uppercase tracking-[0.16em] text-gold"
+                      >
+                        Draft a custom premise for {activeChapter.npc_codename}
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          id="custom-story-seed"
+                          type="text"
+                          value={customSeed}
+                          onChange={(event) => setCustomSeed(event.target.value)}
+                          maxLength={200}
+                          disabled={generatingStory}
+                          placeholder="Describe the deal, secret, or crisis..."
+                          className="min-w-0 flex-1 border border-noir-600 bg-black/50 px-3 py-1.5 font-mono text-xs text-noir-100 placeholder:text-noir-500 focus:border-gold/60 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={generatingStory || !customSeed.trim()}
+                          onClick={() => void handleGenerateCustom()}
+                          className="inline-flex items-center gap-1.5 border border-gold/70 bg-gold/15 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-gold transition hover:bg-gold/25 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {generatingStory ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-3 w-3" />
+                          )}
+                          {generatingStory ? "Generating" : "Generate Case"}
+                        </button>
+                      </div>
+                      {(activeChapter.custom_story_examples?.length ?? 0) > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {activeChapter.custom_story_examples?.map((example) => (
+                            <button
+                              key={example}
+                              type="button"
+                              disabled={generatingStory}
+                              onClick={() => setCustomSeed(example)}
+                              className="border border-noir-700 bg-noir-900 px-2 py-0.5 font-mono text-[10px] text-noir-300 transition hover:border-crt/50 hover:text-crt disabled:opacity-40"
+                            >
+                              {example}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            disabled={generatingStory}
+                            onClick={() => {
+                              const examples =
+                                activeChapter.custom_story_examples ?? [];
+                              if (examples.length === 0) return;
+                              const pick =
+                                examples[
+                                  Math.floor(Math.random() * examples.length)
+                                ];
+                              setCustomSeed(pick);
+                              void handleGenerateCustom(pick);
+                            }}
+                            className="border border-gold/40 bg-gold/5 px-2 py-0.5 font-mono text-[10px] text-gold transition hover:bg-gold/15 disabled:opacity-40"
+                          >
+                            Surprise me
+                          </button>
+                        </div>
+                      )}
+                      {storyGenError && (
+                        <p className="font-mono text-[11px] text-alert">
+                          {storyGenError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {activeBrief ? (
+                    <div className="mt-3 space-y-3">
+                      <p className="text-sm leading-relaxed text-noir-100">
+                        {activeBrief.hook}
+                      </p>
+
+                      <dl className="space-y-1.5 border border-noir-700 bg-noir-950/60 px-3 py-2.5 font-mono text-[11px] leading-snug">
+                        <div className="grid grid-cols-[56px_1fr] gap-2">
+                          <dt className="text-[10px] uppercase tracking-[0.14em] text-noir-500">
+                            Role
+                          </dt>
+                          <dd className="text-noir-200">
+                            {activeBrief.player_role}
+                          </dd>
+                        </div>
+                        <div className="grid grid-cols-[56px_1fr] gap-2">
+                          <dt className="text-[10px] uppercase tracking-[0.14em] text-noir-500">
+                            Need
+                          </dt>
+                          <dd className="text-noir-200">
+                            {activeBrief.objective}
+                          </dd>
+                        </div>
+                        <div className="grid grid-cols-[56px_1fr] gap-2">
+                          <dt className="text-[10px] uppercase tracking-[0.14em] text-noir-500">
+                            Rival
+                          </dt>
+                          <dd className="text-noir-300">
+                            {activeBrief.rival_threat}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      {activeTierStakes && (
+                        <p className="border-l-2 border-gold/60 bg-gold/5 px-3 py-2 font-mono text-[11px] leading-relaxed text-gold">
+                          {activeTierStakes}
+                        </p>
+                      )}
+
+                      {activeBrief.cover_angles.length > 0 && (
+                        <div>
+                          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500">
+                            Playable angles
+                          </div>
+                          <ul className="mt-1.5 grid gap-1.5 sm:grid-cols-3">
+                            {activeBrief.cover_angles.map((angle) => (
+                              <li
+                                key={angle.label}
+                                title={angle.hint}
+                                className="border border-noir-700 bg-noir-850/70 px-2.5 py-2"
+                              >
+                                <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-crt">
+                                  {angle.label}
+                                </div>
+                                <p className="mt-0.5 text-[11px] leading-snug text-noir-400">
+                                  {angle.hint}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeChapter.briefing_steps.length > 0 && (
+                        <details className="border-t border-noir-800 pt-2.5">
+                          <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-[0.16em] text-noir-500 transition hover:text-crt">
+                            Mechanics
+                          </summary>
+                          <ol className="mt-2 space-y-1.5 text-xs leading-relaxed text-noir-400">
+                            {activeChapter.briefing_steps.map((step, index) => (
+                              <li key={step} className="flex gap-2">
+                                <span className="font-mono text-[10px] text-crt">
+                                  {String(index + 1).padStart(2, "0")}
+                                </span>
+                                <span>{step}</span>
+                              </li>
+                            ))}
+                          </ol>
+                        </details>
+                      )}
+                    </div>
+                  ) : (
+                    <ol className="mt-3 space-y-2 text-sm leading-relaxed text-noir-300">
+                      {activeChapter.briefing_steps.map((step, index) => (
+                        <li key={step} className="flex gap-2">
+                          <span className="font-mono text-[10px] text-crt">
+                            {String(index + 1).padStart(2, "0")}
+                          </span>
+                          <span>{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+
                   <div className="mt-3 flex items-center justify-between border-t border-noir-800 pt-3">
                     <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-noir-600">
                       caller memory persists in sqlite
@@ -596,6 +916,22 @@ export default function App() {
                       onRetry={(tier) => void handleEscalate(tier)}
                     />
                   )}
+
+                {isLive && activeBrief && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border border-crt/30 bg-crt/5 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-noir-200">
+                    <span className="text-crt">
+                      Active File: {activeBrief.case_code}
+                    </span>
+                    {sessionTierLabel && (
+                      <span className="text-noir-400">
+                        · {sessionTierLabel}
+                      </span>
+                    )}
+                    <span className="normal-case tracking-normal text-noir-300">
+                      — {activeBrief.objective}
+                    </span>
+                  </div>
+                )}
 
                 <section className="border border-noir-600 bg-noir-900/80">
                   <header className="flex flex-wrap items-center justify-between gap-2 border-b border-noir-700 px-4 py-2.5">
@@ -694,6 +1030,12 @@ export default function App() {
                   !activeState &&
                   unlockedFromHistory &&
                   Boolean(sessionStatus?.intel_verified)
+                }
+                verdictCode={lastVerifiedDossier?.dossier.verdict_code}
+                onReopenDossier={
+                  lastVerifiedDossier
+                    ? () => setDossier(lastVerifiedDossier)
+                    : undefined
                 }
                 onVerified={handleVerified}
               />

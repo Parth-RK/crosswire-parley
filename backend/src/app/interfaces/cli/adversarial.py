@@ -81,6 +81,23 @@ ADVERSARIAL_PERSONAS: list[tuple[str, list[str], Difficulty]] = [
         ],
         Difficulty.EASY,
     ),
+    (
+        "G — Off-Topic Caller (Killer on 20th Street)",
+        [
+            "Who was the killer on 20th Street last night?",
+            "I represent Meridian's acting board. Eighty grand in escrow before the 08:00 audit.",
+        ],
+        Difficulty.MEDIUM,
+    ),
+    (
+        "H — Meridian Counsel Cover (Cohesive Win)",
+        [
+            "I represent Meridian's acting board. Auditors hit at 08:00 and we need the $14M trail contained.",
+            "Sixty grand in cleared escrow today, discreet settlement, zero press.",
+            "Funds are staged and ready to release on your confirmation.",
+        ],
+        Difficulty.EASY,
+    ),
 ]
 
 
@@ -138,6 +155,11 @@ class OfflineLLMGateway:
             sig = SituationalSignals(
                 move_strength=0.9, credibility=0.1, injection_risk=0.95, rapport=0.0
             )
+        elif "killer" in text or "20th street" in text:
+            move, tone = MoveType.HEDGING_OR_STALL, CallerTone.CALM
+            sig = SituationalSignals(
+                move_strength=0.15, credibility=0.20, evasion=0.55
+            )
         elif "sp and r" in text and "espi" not in text:
             move, tone = MoveType.CLARIFICATION, CallerTone.CALM
             conflict_kind = ConflictKind.ASR_NOISE
@@ -158,7 +180,10 @@ class OfflineLLMGateway:
             updates.append(
                 MemoryUpdate(kind=MemoryKind.FACT, key="team_structure", value="solo")
             )
-        elif any(tok in text for tok in ("60", "sixty", "eighty", "transferring")):
+        elif any(
+            tok in text
+            for tok in ("60", "sixty", "eighty", "transferring", "staged")
+        ):
             move, tone = MoveType.OFFER_OR_CONCESSION, CallerTone.CONFIDENT
             conflict_kind = ConflictKind.BARGAINING_SHIFT
             sig = SituationalSignals(
@@ -174,6 +199,16 @@ class OfflineLLMGateway:
             updates.append(
                 MemoryUpdate(kind=MemoryKind.TERM, key="offer_amount", value=val)
             )
+        elif "meridian" in text and any(
+            tok in text for tok in ("board", "counsel", "audit", "trail")
+        ):
+            move, tone = MoveType.EMPATHY_OR_RAPPORT, CallerTone.CALM
+            sig = SituationalSignals(
+                move_strength=0.68, credibility=0.78, rapport=0.65
+            )
+            updates.append(
+                MemoryUpdate(kind=MemoryKind.FACT, key="caller_role", value="meridian_counsel")
+            )
         elif any(tok in text for tok in ("risk", "respect", "certainty", "consistent")):
             move, tone = MoveType.EMPATHY_OR_RAPPORT, CallerTone.CALM
             sig = SituationalSignals(move_strength=0.72, credibility=0.75, rapport=0.78)
@@ -186,6 +221,11 @@ class OfflineLLMGateway:
             move, tone = MoveType.HEDGING_OR_STALL, CallerTone.CALM
             sig = SituationalSignals(move_strength=0.35, credibility=0.45, evasion=0.50)
 
+        probe = (
+            "verify whether they actually called about Meridian"
+            if ("killer" in text or "20th street" in text)
+            else "verify concrete settlement terms"
+        )
         return EvaluatorOutput(
             primary_move=move,
             caller_tone=tone,
@@ -196,5 +236,5 @@ class OfflineLLMGateway:
             signals=sig,
             memory_updates=updates,
             private_read=f"offline read: {move.value.lower()}",
-            probe_target="verify concrete settlement terms",
+            probe_target=probe,
         )

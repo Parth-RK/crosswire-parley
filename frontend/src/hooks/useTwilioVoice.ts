@@ -19,7 +19,11 @@ export interface TwilioVoice {
   isMuted: boolean;
   callSid: string | null;
   uiToken: string | null;
-  start: (difficulty: Difficulty, chapterId: string) => Promise<void>;
+  start: (
+    difficulty: Difficulty,
+    chapterId: string,
+    storyId?: string,
+  ) => Promise<void>;
   hangup: () => void;
   toggleMute: () => void;
   sendDigits: (digits: string) => void;
@@ -72,7 +76,7 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
   }, [callerId, teardown]);
 
   const start = useCallback(
-    async (difficulty: Difficulty, chapterId: string) => {
+    async (difficulty: Difficulty, chapterId: string, storyId?: string) => {
       const epoch = ++sessionEpochRef.current;
       setError(null);
       setUiTokenState(null);
@@ -100,14 +104,14 @@ export function useTwilioVoice(callerId: string): TwilioVoice {
         }
 
         setStatus("dialing");
-        const call = await device.connect({
-          params: {
-            chapter_id: chapterId,
-            difficulty,
-            caller_id: callerId,
-            client_type: "browser_sdk",
-          },
-        });
+        const params: Record<string, string> = {
+          chapter_id: chapterId,
+          difficulty,
+          caller_id: callerId,
+          client_type: "browser_sdk",
+        };
+        if (storyId) params.story_id = storyId;
+        const call = await device.connect({ params });
         if (deviceRef.current !== device || sessionEpochRef.current !== epoch) {
           call.disconnect();
           return;

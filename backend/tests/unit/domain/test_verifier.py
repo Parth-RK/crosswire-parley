@@ -10,6 +10,7 @@ from app.domain.services.verifier import (
     normalize_intel,
     number_to_words,
     pick_artifact,
+    pick_lead,
     verify_artifact,
 )
 
@@ -17,9 +18,18 @@ from app.domain.services.verifier import (
 def test_chapter_pool_has_at_least_twenty_unique_artifacts(
     broker_profile: ChapterProfile,
 ) -> None:
+    assert len(broker_profile.leads) >= 20
+    assert len({lead.lead_id for lead in broker_profile.leads}) == len(
+        broker_profile.leads
+    )
     assert len(broker_profile.artifacts) >= 20
     assert len(set(broker_profile.artifacts)) == len(broker_profile.artifacts)
-    assert pick_artifact(broker_profile, random.Random(7)) in broker_profile.artifacts
+    lead = pick_lead(broker_profile, random.Random(7))
+    assert lead is not None
+    assert lead in broker_profile.leads
+    assert pick_artifact(broker_profile, random.Random(7)) == lead.sentence
+    assert broker_profile.resolve_lead(lead.sentence) == lead
+    assert broker_profile.resolve_lead("missing", lead_id=lead.lead_id) == lead
 
 
 def test_number_to_words() -> None:
@@ -64,7 +74,13 @@ def test_normalize_intel_is_stable() -> None:
     assert normalize_intel("IT'S DONE & DUSTED") == "its done and dusted"
 
 
-def test_build_dossier_extracts_vulnerability_and_next_tier() -> None:
+def test_build_dossier_extracts_vulnerability_and_next_tier(
+    broker_profile: ChapterProfile,
+) -> None:
+    lead = broker_profile.resolve_lead(
+        "The wire traces back to a shell company in Zurich."
+    )
+    assert lead is not None
     dossier = build_dossier(
         chapter_id="the_broker",
         difficulty="EASY",
@@ -76,7 +92,14 @@ def test_build_dossier_extracts_vulnerability_and_next_tier() -> None:
             "leverage_exposed": 0.61,
             "patience": 0.72,
         },
+        lead=lead,
+        chapter=broker_profile,
     )
     assert dossier.tactics_survived == ["CALIBRATED_QUESTION"]
     assert dossier.top_vulnerability == "leverage_exposed"
     assert dossier.next_tier == "MEDIUM"
+    assert dossier.case_code == "FILE 09 // MERIDIAN CLEARING"
+    assert dossier.verdict_code == "TRACE // ZURICH SHELL"
+    assert dossier.consequence_stamp == "FUNDS FROZEN — AUDIT REDIRECTED"
+    assert "Zurich" in dossier.epilogue
+    assert dossier.next_hook != ""

@@ -11,7 +11,7 @@ from typing import Any, Self
 import aiosqlite
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class Database:

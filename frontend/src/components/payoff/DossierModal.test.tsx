@@ -110,4 +110,43 @@ describe("DossierModal", () => {
 
     expect(escalateBtn).toHaveFocus();
   });
+
+  it("renders narrative verdict, consequence stamp, epilogue, and next hook", () => {
+    const result: VerifyIntelResult = {
+      similarity: 96.4,
+      dossier: {
+        chapter_id: "the_broker",
+        difficulty: "MEDIUM",
+        duration_sec: 110,
+        tactics_survived: ["CALIBRATED_QUESTION"],
+        top_vulnerability: "none",
+        next_tier: "HARD",
+        call_status: "WON",
+        case_code: "FILE 09 // MERIDIAN CLEARING",
+        verdict_code: "TRACE // ZURICH SHELL",
+        consequence_stamp: "FUNDS FROZEN — AUDIT REDIRECTED",
+        epilogue: "Your team freezes the correspondent account before the sweep.",
+        next_hook: "That only shows where the money landed.",
+      },
+    };
+    render(
+      <DossierModal
+        result={result}
+        tactics={{}}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("TRACE // ZURICH SHELL")).toBeInTheDocument();
+    expect(
+      screen.getByText("FUNDS FROZEN — AUDIT REDIRECTED"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/correspondent account before the sweep/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/only shows where the money landed/i),
+    ).toBeInTheDocument();
+  });
 });

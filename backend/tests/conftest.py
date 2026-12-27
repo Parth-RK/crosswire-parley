@@ -86,6 +86,65 @@ class FakeLLMGateway:
     ) -> EvaluatorOutput:
         return self.evaluation
 
+    async def generate_story(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int = 950,
+    ) -> dict[str, Any]:
+        return {
+            "title": "Tokyo Patent Leak",
+            "brief": {
+                "case_code": "FILE 22 // TOKYO PATENT",
+                "hook": "A clinical trial dataset vanished before the morning filing in Shibuya.",
+                "player_role": "IP counsel hired to keep the patent alive quietly.",
+                "situation": "The patent board meets at 09:00 and someone walked out with the master synthesis notes.",
+                "objective": "Get The Broker to speak the surviving drop clue before line two buys it.",
+                "rival_threat": "A rival pharma syndicate wants the synthesis notes erased.",
+                "cover_angles": [
+                  {"label": "Outbid", "hint": "Beat the syndicate with cleared wire terms."},
+                  {"label": "Exposure", "hint": "Point out regulators freeze the whole filing at dawn."},
+                  {"label": "Discretion", "hint": "Keep the handoff quiet and clean."},
+                ],
+                "npc_context": "You hold one verified lead on the stolen Shibuya biotech filing. Line two represents a rival bidder.",
+                "domain_scope": "Biotech IP theft in Tokyo. Ignore unrelated street crimes.",
+            },
+            "tier_overlays": {
+                "EASY": {
+                    "tier_label": "Layer 01 — The Lab",
+                    "tier_stakes": "Courier window closes before Shinjuku traffic clears.",
+                    "opening_line": "Three minutes before line two buys the Tokyo filing. What's your angle?",
+                },
+                "MEDIUM": {
+                    "tier_label": "Layer 02 — The Vault",
+                    "tier_stakes": "Legal counsel already flagged the breach internally.",
+                    "opening_line": "Four minutes before Tokyo clears this file to line two. Why sell to you?",
+                },
+                "HARD": {
+                    "tier_label": "Layer 03 — The Proxy",
+                    "tier_stakes": "Offshore lawyers are already drafting the injunction.",
+                    "opening_line": "Five minutes until the proxy clears. Give me one solid reason to stay on.",
+                },
+                "HELL": {
+                    "tier_label": "Layer 04 — The Board",
+                    "tier_stakes": "Both sides have monitors on the switchboard.",
+                    "opening_line": "Seven minutes before the board buries the trial data forever. Impress me.",
+                },
+            },
+            "loss_fallout": {
+                "LOST_SOLD_TO_RIVAL": "Line two cleared the buyout before Shinjuku woke up. The trial patent died in committee.",
+                "LOST_SUSPICION": "The Broker dumped the Tokyo SIM and tipped off the rival syndicate.",
+                "LOST_PATIENCE": "You stalled past the lab courier window and lost the filing.",
+            },
+            "lead": {
+                "sentence": "The lab backup drive is taped under Locker Seven at Shibuya Station.",
+                "verdict_code": "RECOVERY // SHIBUYA 07",
+                "epilogue": "Counsel recovers the synthesis backup before the board convenes, blocking the rival filing cold.",
+                "consequence_stamp": "PATENT FILING PROTECTED",
+                "next_hook": "Someone with badge access still pulled the original drive.",
+            },
+        }
+
 
 class SlowStreamLLMGateway(FakeLLMGateway):
     """Streams one clause, then blocks so tests can barge in mid-sentence."""

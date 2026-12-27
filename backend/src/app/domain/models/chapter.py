@@ -2,9 +2,103 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.domain.models.state import Difficulty, TacticID
+
+
+class StoryAngle(BaseModel):
+    """One non-prescriptive playable cover/approach shown in the pre-call brief."""
+
+    label: str = Field(min_length=1, max_length=32)
+    hint: str = Field(min_length=1, max_length=140)
+
+
+class StoryBrief(BaseModel):
+    """Chapter-level shared mystery — public fields are safe for GET /api/chapters."""
+
+    case_code: str = Field(default="", max_length=48)
+    hook: str = Field(default="", max_length=240)
+    player_role: str = Field(default="", max_length=160)
+    situation: str = Field(default="", max_length=240)
+    objective: str = Field(default="", max_length=180)
+    rival_threat: str = Field(default="", max_length=180)
+    cover_angles: list[StoryAngle] = Field(default_factory=list, max_length=4)
+    # SERVER-ONLY — never serialized in GET /api/chapters, POST /api/custom-story, or UIEvent:
+    npc_context: str = Field(default="", max_length=400)
+    domain_scope: str = Field(default="", max_length=260)
+
+
+class IntelLead(BaseModel):
+    """One secret spoken artifact paired with its post-decrypt narrative payoff."""
+
+    lead_id: str = Field(pattern=r"^[a-z0-9_]+$")
+    sentence: str = Field(min_length=1, max_length=240)
+    verdict_code: str = Field(default="INTEL VERIFIED", max_length=64)
+    epilogue: str = Field(default="", max_length=420)
+    consequence_stamp: str = Field(default="", max_length=80)
+    next_hook: str = Field(default="", max_length=180)
+
+
+class TierStoryOverlay(BaseModel):
+    """Per-tier narrative stakes and greeting owned by a StoryPack."""
+
+    tier_label: str = Field(default="", max_length=64)
+    tier_stakes: str = Field(default="", max_length=220)
+    opening_line: str = Field(default="", max_length=280)
+
+
+class StoryPack(BaseModel):
+    """Unified runtime plot contract shared by preset stories and custom generated plots."""
+
+    story_id: str = Field(pattern=r"^[a-z0-9_]+$", max_length=64)
+    source: Literal["preset", "custom"] = "preset"
+    title: str = Field(min_length=1, max_length=64)
+    brief: StoryBrief
+    tier_overlays: dict[Difficulty, TierStoryOverlay] = Field(default_factory=dict)
+    loss_fallout: dict[str, str] = Field(default_factory=dict)
+    returning_hooks: dict[str, str] = Field(default_factory=dict)
+    leads: list[IntelLead] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_leads(self) -> StoryPack:
+        seen_ids: set[str] = set()
+        sentences: list[str] = []
+        for lead in self.leads:
+            if lead.lead_id in seen_ids:
+                raise ValueError(f"duplicate lead_id: {lead.lead_id}")
+            seen_ids.add(lead.lead_id)
+            sentence = lead.sentence.strip()
+            if not sentence:
+                raise ValueError(f"lead {lead.lead_id} has empty sentence")
+            sentences.append(sentence)
+        if self.source == "preset" and len(sentences) < 20:
+            raise ValueError(
+                f"preset story {self.story_id!r} must define at least 20 leads"
+            )
+        if len(set(sentences)) != len(sentences):
+            raise ValueError(
+                f"story {self.story_id!r} lead sentences must be unique"
+            )
+        return self
+
+    def overlay_for(self, difficulty: Difficulty) -> TierStoryOverlay:
+        return self.tier_overlays.get(difficulty, TierStoryOverlay())
+
+    def resolve_lead(
+        self, sentence: str, lead_id: str | None = None
+    ) -> IntelLead | None:
+        if lead_id:
+            for lead in self.leads:
+                if lead.lead_id == lead_id:
+                    return lead
+        target = sentence.strip()
+        for lead in self.leads:
+            if lead.sentence.strip() == target:
+                return lead
+        return None
 
 
 class DifficultyConfig(BaseModel):
@@ -12,6 +106,8 @@ class DifficultyConfig(BaseModel):
 
     label: str
     tagline: str
+    tier_label: str = ""
+    tier_stakes: str = ""
     time_limit_sec: int = Field(gt=0)
     win_threshold: float = Field(gt=0.0, le=1.0)
     compliance: float = Field(ge=0.0, le=1.0)
@@ -54,6 +150,7 @@ class PersonaConfig(BaseModel):
     blocked_twiml_line: str
     dtmf_reactions: DTMFReactions
     terminal_lines: dict[str, str]
+    loss_fallout: dict[str, str] = Field(default_factory=dict)
     returning_hooks: dict[str, str]
     voice_traits: list[str] = Field(default_factory=list)
     banned_phrases: list[str] = Field(default_factory=list)
@@ -75,10 +172,17 @@ class ChapterProfile(BaseModel):
     artifact_match_threshold: float = Field(default=85.0, ge=50.0, le=100.0)
     stt_hints: str = ""
     briefing_steps: list[str] = Field(default_factory=list)
+    allows_custom_story: bool = True
+    default_story_id: str = ""
+    custom_story_examples: list[str] = Field(default_factory=list, max_length=6)
+    stories: list[StoryPack] = Field(default_factory=list)
+    # Legacy v1.0-v1.2 inline story fields kept optional for backwards compatibility:
+    story: StoryBrief | None = None
     persona: PersonaConfig
     difficulties: dict[Difficulty, DifficultyConfig]
     tactics: dict[TacticID, TacticPattern]
-    artifacts: list[str] = Field(min_length=20)
+    leads: list[IntelLead] = Field(default_factory=list)
+    artifacts: list[str] = Field(default_factory=list)
 
     @field_validator("difficulties")
     @classmethod
@@ -100,15 +204,124 @@ class ChapterProfile(BaseModel):
             raise ValueError(f"missing tactics: {', '.join(missing)}")
         return value
 
-    @field_validator("artifacts")
-    @classmethod
-    def _require_unique_artifacts(cls, values: list[str]) -> list[str]:
-        cleaned = [str(item).strip() for item in values if str(item).strip()]
+    @model_validator(mode="after")
+    def _normalize_stories_and_artifacts(self) -> ChapterProfile:
+        if self.stories:
+            seen_story_ids: set[str] = set()
+            for pack in self.stories:
+                if pack.story_id in seen_story_ids:
+                    raise ValueError(f"duplicate story_id: {pack.story_id}")
+                seen_story_ids.add(pack.story_id)
+            if not self.default_story_id or self.default_story_id not in seen_story_ids:
+                self.default_story_id = self.stories[0].story_id
+            default_pack = self.default_story()
+            if default_pack is not None:
+                self.story = self.story or default_pack.brief
+                self.leads = self.leads or list(default_pack.leads)
+                self.artifacts = [lead.sentence.strip() for lead in default_pack.leads]
+            return self
+
+        if self.leads:
+            seen_ids: set[str] = set()
+            sentences: list[str] = []
+            for lead in self.leads:
+                if lead.lead_id in seen_ids:
+                    raise ValueError(f"duplicate lead_id: {lead.lead_id}")
+                seen_ids.add(lead.lead_id)
+                sentence = lead.sentence.strip()
+                if not sentence:
+                    raise ValueError(f"lead {lead.lead_id} has empty sentence")
+                sentences.append(sentence)
+            if len(sentences) < 20:
+                raise ValueError("chapter must define at least 20 non-empty leads")
+            if len(set(sentences)) != len(sentences):
+                raise ValueError("chapter lead sentences must be unique")
+            self.artifacts = sentences
+            if self.story is not None:
+                overlays = {
+                    tier: TierStoryOverlay(
+                        tier_label=cfg.tier_label,
+                        tier_stakes=cfg.tier_stakes,
+                        opening_line=cfg.opening_line,
+                    )
+                    for tier, cfg in self.difficulties.items()
+                }
+                self.default_story_id = self.default_story_id or self.chapter_id
+                self.stories = [
+                    StoryPack(
+                        story_id=self.default_story_id,
+                        source="preset",
+                        title=self.subtitle or self.title,
+                        brief=self.story,
+                        tier_overlays=overlays,
+                        loss_fallout=dict(self.persona.loss_fallout),
+                        returning_hooks=dict(self.persona.returning_hooks),
+                        leads=list(self.leads),
+                    )
+                ]
+            return self
+
+        cleaned = [str(item).strip() for item in self.artifacts if str(item).strip()]
         if len(cleaned) < 20:
             raise ValueError("chapter must define at least 20 non-empty artifacts")
         if len(set(cleaned)) != len(cleaned):
             raise ValueError("chapter artifacts must be unique")
-        return cleaned
+        self.artifacts = cleaned
+        return self
+
+    def default_story(self) -> StoryPack | None:
+        if not self.stories:
+            return None
+        for pack in self.stories:
+            if pack.story_id == self.default_story_id:
+                return pack
+        return self.stories[0]
+
+    def get_preset_story(self, story_id: str | None) -> StoryPack | None:
+        if not self.stories:
+            return None
+        if not story_id:
+            return self.default_story()
+        for pack in self.stories:
+            if pack.story_id == story_id:
+                return pack
+        return None
+
+    def resolve_lead(
+        self,
+        sentence: str,
+        lead_id: str | None = None,
+        story: StoryPack | None = None,
+    ) -> IntelLead | None:
+        if story is not None:
+            found = story.resolve_lead(sentence, lead_id=lead_id)
+            if found is not None:
+                return found
+        for pack in self.stories:
+            found = pack.resolve_lead(sentence, lead_id=lead_id)
+            if found is not None:
+                return found
+        if not self.leads:
+            return None
+        if lead_id:
+            for lead in self.leads:
+                if lead.lead_id == lead_id:
+                    return lead
+        target = sentence.strip()
+        for lead in self.leads:
+            if lead.sentence.strip() == target:
+                return lead
+        return None
+
+    def memory_scope_key(self, story: StoryPack | None = None) -> str:
+        """Scope caller memory per preset story; custom plots stay isolated."""
+        if story is None:
+            return self.chapter_id
+        if story.source == "custom":
+            return f"{self.chapter_id}:custom"
+        if story.story_id == self.default_story_id:
+            return self.chapter_id
+        return f"{self.chapter_id}:{story.story_id}"
 
     def difficulty_config(self, difficulty: Difficulty) -> DifficultyConfig:
         return self.difficulties[difficulty]
@@ -129,13 +342,27 @@ class ChapterProfile(BaseModel):
             status_value, "This line is burned. Don't call back."
         )
 
+    def loss_fallout_line(
+        self, status_value: str, story: StoryPack | None = None
+    ) -> str | None:
+        if story is not None and status_value in story.loss_fallout:
+            return story.loss_fallout[status_value]
+        return self.persona.loss_fallout.get(status_value)
+
     def returning_hook(
-        self, last_outcome: str | None, last_lie: str | None = None
+        self,
+        last_outcome: str | None,
+        last_lie: str | None = None,
+        story: StoryPack | None = None,
     ) -> str | None:
         if not last_outcome or last_outcome == "NONE":
             return None
         key = "LOST_SUSPICION" if last_outcome == "HUNG_UP" else last_outcome
-        template = self.persona.returning_hooks.get(key)
+        template = (
+            story.returning_hooks.get(key)
+            if story is not None and story.returning_hooks
+            else None
+        ) or self.persona.returning_hooks.get(key)
         if not template:
             return None
         spoken_lie = last_lie.replace("_", " ").strip() if last_lie else ""
@@ -146,10 +373,20 @@ class ChapterProfile(BaseModel):
         difficulty: Difficulty,
         last_outcome: str | None = None,
         exposed_weaknesses: list[str] | None = None,
+        story: StoryPack | None = None,
     ) -> str:
-        """Choose returning-caller taunt or tier opening line."""
-        last_lie = exposed_weaknesses[-1] if exposed_weaknesses else None
-        return (
-            self.returning_hook(last_outcome, last_lie)
-            or self.difficulty_config(difficulty).opening_line
-        )
+        """Choose returning-caller taunt or story/tier opening line."""
+        active_story = story
+        if active_story is None:
+            active_story = self.default_story()
+        # Custom one-shots skip returning hooks so prior calls never bleed into a fresh plot.
+        if active_story is None or active_story.source != "custom":
+            last_lie = exposed_weaknesses[-1] if exposed_weaknesses else None
+            hook = self.returning_hook(last_outcome, last_lie, story=active_story)
+            if hook:
+                return hook
+        if active_story is not None:
+            overlay_opening = active_story.overlay_for(difficulty).opening_line.strip()
+            if overlay_opening:
+                return overlay_opening
+        return self.difficulty_config(difficulty).opening_line

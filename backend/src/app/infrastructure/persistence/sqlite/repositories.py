@@ -446,3 +446,45 @@ class SQLiteFlagRepo:
 
     async def set_kill_switch(self, active: bool) -> None:
         await self.set_flag("kill_switch_active", "true" if active else "false")
+
+
+class SQLiteCustomStoryRepo:
+    """Owner-scoped, 24h TTL persistence for generated custom StoryPacks."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    async def save_custom_story(
+        self,
+        *,
+        story_id: str,
+        caller_id: str,
+        chapter_id: str,
+        story_json: str,
+        expires_at: str,
+    ) -> None:
+        now_iso = datetime.now(UTC).isoformat()
+        async with self._db.transaction():
+            # Prune expired rows lazily on insert (zero background cron needed).
+            await self._db.execute(
+                "DELETE FROM custom_stories WHERE expires_at <= ?", (now_iso,)
+            )
+            await self._db.execute(
+                """
+                INSERT INTO custom_stories (story_id, caller_id, chapter_id, story_json, expires_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (story_id, caller_id, chapter_id, story_json, expires_at),
+            )
+
+    async def get_custom_story(self, story_id: str, caller_id: str) -> str | None:
+        now_iso = datetime.now(UTC).isoformat()
+        async with self._db.read():
+            row = await self._db.fetchone(
+                """
+                SELECT story_json FROM custom_stories
+                 WHERE story_id = ? AND caller_id = ? AND expires_at > ?
+                """,
+                (story_id, caller_id, now_iso),
+            )
+            return str(row["story_json"]) if row else None

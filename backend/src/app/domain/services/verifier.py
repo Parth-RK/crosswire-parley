@@ -8,7 +8,7 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
-from app.domain.models.chapter import ChapterProfile
+from app.domain.models.chapter import ChapterProfile, IntelLead, StoryPack
 from app.domain.models.dossier import PsychologicalDossier, VerificationResult
 from app.domain.models.state import TERMINAL_TACTICS
 
@@ -108,8 +108,28 @@ def verify_artifact(
     )
 
 
-def pick_artifact(chapter: ChapterProfile, rng: random.Random | None = None) -> str:
-    """Choose one session-bound artifact sentence from the chapter pool."""
+def pick_lead(
+    chapter: ChapterProfile,
+    rng: random.Random | None = None,
+    story: StoryPack | None = None,
+) -> IntelLead | None:
+    """Choose one session-bound lead object from the active story or chapter."""
+    pool = story.leads if story is not None else chapter.leads
+    if not pool:
+        return None
+    chooser = rng.choice if rng is not None else random.choice
+    return chooser(pool)
+
+
+def pick_artifact(
+    chapter: ChapterProfile,
+    rng: random.Random | None = None,
+    story: StoryPack | None = None,
+) -> str:
+    """Choose one session-bound artifact sentence from the active story pool."""
+    lead = pick_lead(chapter, rng, story=story)
+    if lead is not None:
+        return lead.sentence
     chooser = rng.choice if rng is not None else random.choice
     return chooser(chapter.artifacts)
 
@@ -146,6 +166,9 @@ def build_dossier(
     duration_sec: int,
     call_status: str,
     final_state: dict[str, Any],
+    lead: IntelLead | None = None,
+    chapter: ChapterProfile | None = None,
+    story: StoryPack | None = None,
 ) -> PsychologicalDossier:
     """Assemble the post-call report card from the persisted final state."""
     terminal_values = {tactic.value for tactic in TERMINAL_TACTICS}
@@ -156,6 +179,12 @@ def build_dossier(
             if str(tactic) not in terminal_values
         ]
     )
+    active_story = story or (chapter.default_story() if chapter is not None else None)
+    case_code = (
+        active_story.brief.case_code
+        if active_story is not None
+        else (chapter.story.case_code if chapter and chapter.story else "")
+    )
     return PsychologicalDossier(
         chapter_id=chapter_id,
         difficulty=difficulty,
@@ -164,4 +193,9 @@ def build_dossier(
         top_vulnerability=_top_vulnerability(final_state),
         next_tier=NEXT_TIER.get(difficulty, "HELL"),
         call_status=call_status,
+        case_code=case_code,
+        verdict_code=lead.verdict_code if lead else "",
+        consequence_stamp=lead.consequence_stamp if lead else "",
+        epilogue=lead.epilogue if lead else "",
+        next_hook=lead.next_hook if lead else "",
     )
