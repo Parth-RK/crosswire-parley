@@ -1,28 +1,19 @@
 # Authoring New Chapters
 
-Every playable NPC encounter in this engine is defined declaratively as a JSON file in `/chapters/*.json` and validated at startup against `ChapterProfile` (`backend/src/app/domain/models/chapter.py`).
+Every playable encounter is a JSON file in `chapters/*.json`, validated at startup into `ChapterProfile` (`backend/src/app/domain/models/chapter.py`). Adding Chapter 2+ requires zero Python or TypeScript changes.
 
-Adding **Chapter 2+** requires **zero changes** to the domain math, orchestrator, Twilio adapter, or React UI.
+See the full schema and walkthrough in [`docs/how-to/authoring_chapters.md`](../docs/how-to/authoring_chapters.md).
 
-## Quick Start
+## Quick Checklist
 
-1. Copy `chapters/the_broker.json` to `chapters/<your_chapter_id>.json` (e.g., `chapters/the_archivist.json`).
-2. Update `chapter_id` to match your slug (`^[a-z0-9_]+$`), along with `title`, `subtitle`, `tagline`, and `npc_codename`.
-3. Customize `persona`:
-   - `system_premise`: Core character framing for the `<600`-token Fast Path prompt.
-   - `release_prefix` / `release_suffix`: Spoken wrapper around the verbatim artifact on `WON`.
-   - `terminal_lines` and `returning_hooks`: In-character lines keyed by `CallStatus`.
-   - `dtmf_reactions`: Responses for `digit`, `star` (`*`), and `pound` (`#`).
-4. Tune the four `difficulties` (`EASY`, `MEDIUM`, `HARD`, `HELL`):
-   - `time_limit_sec`, `win_threshold`, starting `compliance` / `suspicion` / `patience`, `compliance_multiplier`, `suspicion_multiplier`, `patience_decay`, `accent`, and `opening_line`.
-5. Tailor all 15 `tactics` (`prompt_instruction` + `<25`-word `fallback_line` + UI metadata).
-6. Supply at least **20** unique spoken-English win strings in `artifacts`.
-7. Restart the backend (or re-run the CLI harness with `--chapter <your_chapter_id>`).
+1. Copy `chapters/the_broker.json` to `chapters/<your_slug>.json` and update `chapter_id`, `title`, `subtitle`, `tagline`, and `npc_codename`.
+2. Keep `persona` (voice traits, contraction-checked `banned_phrases`, `social_rules`, `dtmf_reactions`, `callback_hooks`, `deal_refusal_hints`, neutral `terminal_lines`) plot-agnostic.
+3. Tune all 4 `difficulties` (`EASY`, `MEDIUM`, `HARD`, `HELL`) and all 15 `tactics` (`12` active + `3` terminal). Keep `fallback_line` under 25 words with no markdown or stage directions.
+4. Put 1–2 preset plots under `stories` (`StoryPack`), each with a `brief` (`npc_context` and `domain_scope` stay server-only), optional VOI `economics`, `tier_overlays`, `loss_fallout`, `returning_hooks`, and at least **20 unique** `leads`.
+5. Run the CLI harness to verify loading (`$env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m app.interfaces.cli.harness --chapter <your_slug> --difficulty MEDIUM --offline` on PowerShell).
 
-## Rules Enforced by Validation
+## Isolation Rules
 
-- All 4 difficulty tiers (`EASY`, `MEDIUM`, `HARD`, `HELL`) must be present.
-- All 15 `TacticID` entries (12 active tactics + 3 terminal tactics) must be defined.
-- `artifacts` must contain at least 20 non-empty unique strings.
-- `fallback_line` values should remain under 25 words without markdown or stage directions (`*sighs*`, `[laughs]`) so TTS output stays clean.
-- Caller memory in SQLite is isolated by `(caller_id, chapter_id)`, while FinOps daily usage (`600s/day`) is enforced globally across all chapters per `caller_id`.
+- Cross-chapter FinOps (`MAX_DAILY_SECONDS_PER_CALLER=600`) applies globally per `caller_id`.
+- NPC trust and earned `known_name` (`caller_relationships`) are scoped to `(caller_id, chapter_id)`.
+- Case memory (`caller_chapter_memory`) is isolated per preset story; custom stories read trust but never write back.

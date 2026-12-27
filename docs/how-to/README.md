@@ -1,9 +1,9 @@
 # How-To Guides
 
-Practical, zero-fluff guides for players, chapter designers, developers, and operators.
+Practical guides for players, chapter authors, developers, and operators.
 
-- **[Configuring Local & Online Services](configuration.md)** — Complete breakdown of compulsory vs optional configuration across Ollama/local LLMs, offline mode, Browser SDK, PSTN, and production deployments.
-- **[Playing & Negotiation Strategy](playing_and_strategy.md)** — How the psychological state machine scores your utterances, how each Voss/Kirschner/Cialdini tactic triggers and how to counter it, difficulty tiers, DTMF probes, and post-win decryption.
-- **[Local Development & Testing](local_development.md)** — Setting up the Python/React dev environment, running the offline interactive & adversarial CLI simulator, and executing Tier-1 `pytest`, `mypy`, `ruff`, and Vite builds.
-- **[Authoring Chapters (Chapter 2+)](authoring_chapters.md)** — Dropping a new JSON chapter into `chapters/` with zero code edits, complete `ChapterProfile` schema reference, and TTS/prosody guidelines.
-- **[Deployment & Twilio Wiring](deployment_and_twilio.md)** — Multi-stage Docker & Compose deployment, production `X-Twilio-Signature` enforcement, TwiML App & PSTN webhook configuration, Usage Trigger circuit-breakers, and LiteLLM model hot-swapping.
+- **[Configuring Local & Online Services](configuration.md)** — Required vs. optional `.env` variables across offline mode, local Ollama/vLLM servers, Browser SDK, US PSTN, and production.
+- **[Playing & Negotiation Strategy](playing_and_strategy.md)** — Psychological meters, VOI Deal Desk, escrow staging and release PIN, relationship stages, name-earning callbacks, tactics, and post-win decryption.
+- **[Local Development & Testing](local_development.md)** — Python/React setup, `pytest`, `ruff`, `mypy`, `vitest`, and the 8-scenario CLI simulator.
+- **[Authoring Chapters (Chapter 2+)](authoring_chapters.md)** — `ChapterProfile` and `StoryPack` (`v1.5`) schema, VOI `economics`, callback hooks, custom plot safety, and TTS rules.
+- **[Deployment & Twilio Wiring](deployment_and_twilio.md)** — Docker Compose, single-worker WAL, `X-Twilio-Signature` and `ui_token` security, `ngrok` tunnel testing, Usage Triggers, and model/voice tuning.

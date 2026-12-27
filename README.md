@@ -1,18 +1,23 @@
 # Crosswire Parley — Chapter 1: The Broker
 
-A chapter-driven, deterministic psychological-negotiation engine for real-time Voice-First NPCs built with **Clean Architecture (Hexagonal / Ports & Adapters)** on **Twilio ConversationRelay + FastAPI + LiteLLM + SQLite WAL + React/Vite**.
+A chapter-driven psychological-negotiation engine for real-time voice NPCs, built on **Twilio ConversationRelay**, **FastAPI**, **LiteLLM**, **SQLite WAL**, and **React/Vite** using Clean Architecture (Hexagonal / Ports & Adapters).
 
-Adding a new playable NPC encounter (**Chapter 2+**) requires **zero code changes**—drop a validated JSON file into [`chapters/`](chapters/README.md).
+New playable encounters (Chapter 2+) are validated JSON files in [`chapters/`](chapters/README.md).
 
----
+## What It Does
+
+- **Bounded perceive-then-speak loop:** A Slow JSON evaluator scores move quality, credibility, hesitation, evasion, ASR clarity, and factual conflicts (waiting up to `550ms`, or `1200ms` near terminal) before the Fast persona LLM speaks.
+- **Separate Chapter (*who*) and Story (*what*):** Switch between curated preset plots (`09 Meridian`, `14 Ghost Manifest`) or generate a 24h caller-scoped custom plot via `POST /api/custom-story`.
+- **VOI deal desk & escrow verification:** Prices derive from Expected Value of Sample Information (EVSI). Cheap-talk payment claims are blocked in Python; winning requires both cleared trust *and* verified escrow (`POST /api/deal/stage-escrow` + 4-digit PIN spoken or DTMF `#PIN#`).
+- **Persistent relationship & identity memory:** Earn trust stages (`BURNED` to `INNER_CIRCLE`), give a burner name the NPC remembers across preset jobs, and get recency-aware callbacks. Rotating identity resets memory while keeping your daily FinOps quota intact.
 
 ## Architecture (Inward-Only Dependency Rule)
 
 ```text
   [ interfaces/ ]  ──▶  [ application/ ]  ──▶  [ domain/ ]
    (FastAPI HTTP,        (Orchestration,        (Pure Python + Pydantic:
-    Twilio WS,            Ports/Protocols,       Psych math, Tactic tree,
-    UI WS, CLI)           Barge-in, Timers)      Sanitizer, Verifier)
+    Twilio WS,            Ports/Protocols,       Psych math, VOI economy,
+    UI WS, CLI)           Barge-in, Timers)      Identity, Sanitizer, Verifier)
         │                       ▲
         ▼                       │ implements
   [ bootstrap/ ] ──▶  [ infrastructure/ ]
@@ -20,44 +25,52 @@ Adding a new playable NPC encounter (**Chapter 2+**) requires **zero code change
                         Twilio Sig/TwiML, JSON loader)
 ```
 
-- **`domain/`** has **zero** imports from `fastapi`, `twilio`, `litellm`, or `aiosqlite`.
-- **`application/`** depends only on `domain/` and `typing.Protocol` ports in `application/ports/`.
-- **`infrastructure/`** implements those ports (`SQLite*Repo`, `LiteLLMGateway`, `JsonChapterCatalog`, `WebSocketRelaySink`, `TwilioTokenIssuer`).
-- **`interfaces/`** contains thin HTTP/WebSocket controllers and the local CLI simulator reusing the exact same `TurnOrchestrator`.
-- **`bootstrap/container.py`** is the single Composition Root wiring everything once on startup.
+- `domain/` has zero imports from `fastapi`, `twilio`, `litellm`, or `aiosqlite`.
+- `application/` depends only on `domain/` and `typing.Protocol` ports in `application/ports/`.
+- `infrastructure/` implements those ports (SQLite WAL v5, LiteLLM, JSON chapter catalog, Twilio signing/TwiML/WS).
+- `interfaces/` holds thin HTTP/WebSocket handlers and the local CLI simulator sharing the same `TurnOrchestrator`.
+- `bootstrap/container.py` wires the entire runtime once on startup.
 
----
+## Quick Verification
 
-## 10-Second Local Verification Guide
-
-1. **Run all Tier-1 unit & integration tests** (no external Twilio or LLM calls required):
+1. **Run backend tests, lint, and type checks** (no Twilio or LLM calls needed):
 
    ```bash
    cd backend
-   python -m venv .venv && . .venv/Scripts/activate   # or source .venv/bin/activate
+   python -m venv .venv && . .venv/Scripts/activate   # macOS/Linux: source .venv/bin/activate
    pip install -e ".[dev]"
    pytest -v
    ruff check src tests
+   mypy
    ```
 
-2. **Run the 5 automated red-team adversarial personas** (deterministic offline mode, or live LiteLLM with an API key / local Ollama):
+2. **Run frontend typecheck, tests, and build:**
 
    ```bash
-   python -m app.interfaces.cli.harness --offline --adversarial
+   cd frontend
+   npm install
+   npm run typecheck
+   npm test
+   npm run build
    ```
 
-3. **Run an interactive voice-script call in your terminal**:
+3. **Run the 8 automated red-team scenarios (A–H)** offline (or drop `--offline` with a live API key / running Ollama instance):
 
-   ```bash
-   python -m app.interfaces.cli.harness --chapter the_broker --difficulty HELL --offline
+   ```powershell
+   # PowerShell (from backend/)
+   $env:PYTHONPATH="src"; python -m app.interfaces.cli.harness --offline --adversarial
    ```
 
----
+4. **Run an interactive CLI call:**
+
+   ```powershell
+   $env:PYTHONPATH="src"; python -m app.interfaces.cli.harness --chapter the_broker --difficulty HELL --offline
+   ```
 
 ## Local Server & Companion UI
 
 ```bash
-# Terminal 1 — FastAPI backend (http://localhost:8000)
+# Terminal 1 — FastAPI backend (http://localhost:8000, keep --workers 1)
 cd backend
 uvicorn app.main:app --reload --port 8000
 
@@ -65,11 +78,12 @@ uvicorn app.main:app --reload --port 8000
 cd frontend
 npm install
 npm run dev
+
+# Terminal 3 — Public tunnel for Twilio webhooks & ConversationRelay WS
+ngrok http 8000
 ```
 
-Copy `.env.example` to `.env` and populate `TWILIO_*` + `GEMINI_API_KEY` (or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) for live Browser Voice JS SDK or US PSTN calls.
-
----
+Copy `.env.example` to `.env` and set `TWILIO_*` plus `GEMINI_API_KEY` (or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, or a manually started local Ollama server). Set `PUBLIC_HOST` to the bare ngrok hostname (no `https://`) and point your TwiML App's Voice Request URL to `https://<PUBLIC_HOST>/twiml` (`POST`). Fully restart `uvicorn` after editing `.env` because `--reload` watches Python files only.
 
 ## Docker Deployment
 
@@ -78,11 +92,9 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- Multi-stage [`Dockerfile`](Dockerfile) builds `frontend/` with Node 20 and serves the compiled SPA from FastAPI at `http://localhost:8000`.
-- [`docker-compose.yml`](docker-compose.yml) mounts a persistent `/data/broker.db` SQLite WAL volume so usage circuit-breakers and returning-caller memory survive restarts.
-- Set `ENVIRONMENT=production` and `PUBLIC_HOST=<your-domain>` before exposing publicly so `X-Twilio-Signature` validation is enforced on `/twiml`, `/voice`, `/twilio/call-status`, `/twilio/usage-trigger`, and `/ws/relay`.
-
----
+- [`Dockerfile`](Dockerfile) builds `frontend/` with Node 20 and serves the compiled SPA from FastAPI at `http://localhost:8000`.
+- [`docker-compose.yml`](docker-compose.yml) mounts `/data/broker.db` so FinOps circuit-breakers, relationship memory, custom stories, and escrow audit rows survive restarts.
+- Set `ENVIRONMENT=production`, `PUBLIC_HOST=<your-domain>`, and `UI_TOKEN_SECRET` before exposing publicly so Twilio signature validation is enforced on HTTP webhooks and `/ws/relay`.
 
 ## Documentation
 
@@ -90,12 +102,6 @@ docker compose up --build
 - **[Architecture](docs/architecture/README.md)** — [Overview](docs/architecture/overview.md), [Repository Map](docs/architecture/repo_map.md), [Runtime & Data Model](docs/architecture/runtime_and_data.md)
 - **[How-To Guides](docs/how-to/README.md)** — [Configuration (Local & Online)](docs/how-to/configuration.md), [Playing & Strategy](docs/how-to/playing_and_strategy.md), [Local Development](docs/how-to/local_development.md), [Authoring Chapters](docs/how-to/authoring_chapters.md), [Deployment & Twilio](docs/how-to/deployment_and_twilio.md)
 
-### Specs
+### Historical Baseline Specs (v1.0)
 
-- [`docs/specs/00_chapter_addendum.md`](docs/specs/00_chapter_addendum.md) — `ChapterProfile` contract & cross-doc reconciliation
-- [`docs/specs/01_twilio_economics.md`](docs/specs/01_twilio_economics.md) — Telephony routing, FinOps guardrails & usage triggers
-- [`docs/specs/02_psych_mechanics.md`](docs/specs/02_psych_mechanics.md) — State vector, Voss/Kirschner/Cialdini math, tactic tree
-- [`docs/specs/03_voice_and_relay_spec.md`](docs/specs/03_voice_and_relay_spec.md) — ConversationRelay TwiML, WS frames, sanitizer, barge-in
-- [`docs/specs/04_sdd_architecture.md`](docs/specs/04_sdd_architecture.md) — Stack & endpoint contracts
-- [`docs/specs/05_test_and_hardening.md`](docs/specs/05_test_and_hardening.md) — 3-tier QA gates & red-team matrix
-- [`docs/specs/06_submission_and_demo.md`](docs/specs/06_submission_and_demo.md) — Devpost submission & demo script
+`docs/specs/` preserves the original locked v1.0 specifications (`00` addendum through `06` submission script). For current behavior, use `docs/architecture/` and `docs/how-to/`.

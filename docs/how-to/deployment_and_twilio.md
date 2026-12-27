@@ -1,71 +1,53 @@
 # Deployment & Twilio Production Setup
 
----
-
 ## 1. Docker & Compose Deployment
 
-The root [`Dockerfile`](../../Dockerfile) builds the React SPA in Stage 1 (Node 20) and installs the FastAPI backend in Stage 2 (Python 3.11-slim), serving both from a single origin on port `8000`.
+The root [`Dockerfile`](../../Dockerfile) builds the React SPA in Stage 1 (Node 20) and installs FastAPI in Stage 2 (Python 3.11-slim), serving both from a single origin on port `8000`.
 
 ```bash
 cp .env.example .env
-# Populate real API keys, Twilio credentials, PUBLIC_HOST, and ENVIRONMENT=production
+# Set API keys, Twilio credentials, PUBLIC_HOST, UI_TOKEN_SECRET, and ENVIRONMENT=production
 docker compose up --build -d
 docker compose ps
 ```
 
-- **Persistent State:** [`docker-compose.yml`](../../docker-compose.yml) mounts the `broker-data` volume at `/data` and sets `SQLITE_PATH=/data/broker.db`, preserving `caller_finops`, `caller_chapter_memory`, `call_sessions`, and the `kill_switch_active` circuit-breaker flag across container restarts.
-- **Healthcheck:** `GET /health` returns `{"status": "ok", "kill_switch": false, "active_calls": 0, "chapters": ["the_broker"]}`.
-- **WebSocket Keepalive:** The container starts Uvicorn with `--ws-ping-interval 20 --ws-ping-timeout 20`.
-
----
+- **Persistent state:** [`docker-compose.yml`](../../docker-compose.yml) mounts `broker-data` at `/data` with `SQLITE_PATH=/data/broker.db`, preserving FinOps limits, relationship memory, custom stories, escrow audit rows, and `kill_switch_active`.
+- **Single-worker constraint:** Keep Uvicorn at `--workers 1`. `SessionRegistry`, `UIHub`, and rate limiters store live state in process memory.
+- **Healthcheck:** `GET /health` returns `status`, `kill_switch`, `active_calls`, `chapters`, `enforce_signatures`, `usage_alert_usd`, `usage_kill_switch_usd`, and `twilio_configured`.
+- **WebSocket keepalive:** Container runs Uvicorn with `--ws-ping-interval 20 --ws-ping-timeout 20`.
 
 ## 2. Production Security (`ENVIRONMENT=production`)
 
-Set these variables in `.env` before exposing the service publicly:
-
 ```ini
 ENVIRONMENT=production
-PUBLIC_HOST=your-domain.example.com   # Hostname[:port] without https://
+PUBLIC_HOST=your-domain.example.com   # bare hostname[:port], no https://
 TWILIO_AUTH_TOKEN=...
+UI_TOKEN_SECRET=<strong-random-secret>
 ```
 
 When `ENVIRONMENT=production`:
-- HTTP `POST /twiml`, `POST /voice`, `POST /twilio/call-status`, and `POST /twilio/usage-trigger` reject invalid or missing `X-Twilio-Signature` headers with **HTTP `403`**.
-- WebSocket `/ws/relay` rejects invalid or missing `x-twilio-signature` handshakes with **close code `1008`**.
-- Note: `PUBLIC_HOST` must match the external hostname Twilio signs against (used to construct `https://{PUBLIC_HOST}/...` and `wss://{PUBLIC_HOST}/ws/relay`).
-
----
+- `POST /twiml`, `POST /voice`, `POST /twilio/call-status`, and `POST /twilio/usage-trigger` reject bad or missing `X-Twilio-Signature` headers with **HTTP `403`**.
+- `WS /ws/relay` rejects invalid `x-twilio-signature` handshakes with **close code `1008`**.
+- `WS /ws/ui/{caller_id}` and `POST /api/deal/stage-escrow` require valid HMAC `ui_token` values issued by `GET /token`.
+- `PUBLIC_HOST` must match the external hostname Twilio signs against.
 
 ## 3. Twilio Console Wiring
 
-1. **Phone Number (US Inbound PSTN):**
-   - Configure **A Call Comes In** webhook → `POST https://<PUBLIC_HOST>/twiml`.
-   - Keep Call Recording, AMD, and Voice Insights Advanced disabled so calls remain fast and free of unnecessary media processing overhead.
-2. **TwiML App (Browser Voice JS SDK):**
-   - Create a TwiML App with **Voice Request URL** → `POST https://<PUBLIC_HOST>/twiml`.
-   - Set `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, and `TWILIO_TWIML_APP_SID` in `.env` so `GET /token` can mint `VoiceGrant` JWTs.
-3. **FinOps Usage Triggers (Soft Alert & Hard Kill Switch):**
-   - Create two Twilio Usage Triggers watching account usage pointing to `POST https://<PUBLIC_HOST>/twilio/usage-trigger`:
-     - Soft alert trigger (`USAGE_ALERT_USD`) — logs a `WARNING` event.
-     - Hard kill switch (`USAGE_KILL_SWITCH_USD`) — flips `kill_switch_active = 'true'` in SQLite so all subsequent `/twiml` calls return `<Say>Line burned...</Say><Hangup/>`.
+1. **Phone Number (US PSTN):** Set **A Call Comes In** to `POST https://<PUBLIC_HOST>/twiml`. Leave Call Recording, AMD, and Voice Insights Advanced disabled to avoid extra latency and cost.
+2. **TwiML App (Browser Voice JS SDK):** Set **Voice Request URL** to `POST https://<PUBLIC_HOST>/twiml`. Configure `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, and `TWILIO_TWIML_APP_SID` in `.env` so `GET /token` can issue `VoiceGrant` JWTs.
+3. **Local testing tunnel:** Run `ngrok http 8000`, copy the bare ngrok hostname into `PUBLIC_HOST`, and restart `uvicorn`.
+4. **Usage Triggers (FinOps):** Point two Twilio Usage Triggers to `POST https://<PUBLIC_HOST>/twilio/usage-trigger`:
+   - Soft alert (`USAGE_ALERT_USD`, default `$10.00`) logs a warning.
+   - Kill switch (`USAGE_KILL_SWITCH_USD`, default `$18.00`) sets `kill_switch_active = 'true'` in SQLite so `/twiml` returns `<Say>Line burned...</Say><Hangup/>` and `POST /api/custom-story` returns `503`.
 
----
+## 4. Models & Voices
 
-## 4. Swapping LLM Providers & ElevenLabs Voices
+```ini
+FAST_MODEL=gemini/gemini-2.5-flash
+EVAL_MODEL=gemini/gemini-2.5-flash
+DISABLE_THINKING=true
+```
 
-All models and voices are environment-configurable without code edits:
-
-- **Fast & Slow Models (LiteLLM):**
-  ```ini
-  FAST_MODEL=gemini/gemini-2.5-flash     # Or openai/gpt-4.1-mini, anthropic/claude-3-5-haiku, ollama/...
-  EVAL_MODEL=gemini/gemini-2.5-flash
-  ```
-- **ElevenLabs v4 Voices (`VOICE_ID-v4-SPEED_STABILITY_SIMILARITY`):**
-  ```ini
-  VOICE_ID_EASY=<id>-v4-1.02_0.55_0.75
-  VOICE_ID_MEDIUM=<id>-v4-1.08_0.45_0.80
-  VOICE_ID_HARD=<id>-v4-0.95_0.75_0.85
-  VOICE_ID_HELL=<id>-v4-1.12_0.35_0.80
-  ```
-  - Note: Do **not** embed SSML tags (`<break>`, `<prosody>`)—ElevenLabs v4 speaks them literally.
-- **Guardrail Thresholds:** Tune `MAX_DAILY_SECONDS_PER_CALLER`, `MAX_CONCURRENT_CALLS`, `TOKEN_RATE_LIMIT_PER_HOUR`, `PSTN_MAX_DURATION_SEC`, `IDLE_SILENCE_WARN_SEC`, and `IDLE_SILENCE_HANGUP_SEC` directly in `.env`.
+- Leave `VOICE_ID_EASY`, `VOICE_ID_MEDIUM`, `VOICE_ID_HARD`, and `VOICE_ID_HELL` blank to use Twilio's default voice, or supply valid ElevenLabs v4 library IDs (`VOICE_ID-v4-SPEED_STABILITY_SIMILARITY`). Do not embed SSML tags in spoken text; ElevenLabs v4 reads them literally.
+- If using `gemma-4-31b-it`, set `DISABLE_THINKING=false` (Google rejects `thinkingBudget=0` on that model).
+- Tune `MAX_DAILY_SECONDS_PER_CALLER`, `MAX_CONCURRENT_CALLS`, `TOKEN_RATE_LIMIT_PER_HOUR`, `STORY_RATE_LIMIT_PER_HOUR`, `PSTN_MAX_DURATION_SEC`, `IDLE_SILENCE_WARN_SEC`, and `IDLE_SILENCE_HANGUP_SEC` in `.env`.

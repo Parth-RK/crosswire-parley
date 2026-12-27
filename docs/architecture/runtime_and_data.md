@@ -4,53 +4,48 @@
 
 | Endpoint | Method / Proto | Auth / Guard | Handler | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `/health` | `GET` | Public | `interfaces/http/health.py` | Reports `status`, `kill_switch`, `active_calls`, and loaded `chapters`. |
-| `/api/chapters` | `GET` | Public | `interfaces/http/chapters.py` | Returns `default_chapter_id` and sanitized `ChapterSummary` metadata (artifacts excluded). |
-| `/token` | `GET` | IP Sliding Window (`TOKEN_RATE_LIMIT_PER_HOUR`) | `interfaces/http/token.py` | Mints short-lived (`1800s`) Twilio `AccessToken` + `VoiceGrant`. |
-| `/twiml`, `/voice` | `POST` | `X-Twilio-Signature` (prod) + `FinOpsGuard` | `interfaces/http/twiml.py` | Renders chapter-driven `<ConversationRelay>` TwiML or blocked `<Say><Hangup/></Response>`. |
-| `/twilio/call-status` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/twiml.py` | Records uncounted call duration delta and removes session from `SessionRegistry`. |
-| `/twilio/usage-trigger` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/finops.py` | Logs soft alert above `USAGE_ALERT_USD` and flips persistent SQLite kill switch above `USAGE_KILL_SWITCH_USD`. |
-| `/api/verify-intel` | `POST` | Public | `interfaces/http/verify.py` | Verifies heard artifact via `rapidfuzz` (`>= 85%`) and returns `PsychologicalDossier`. |
-| `/ws/relay` | `WS` | `X-Twilio-Signature` (prod) | `interfaces/ws/relay_ws.py` | Twilio ConversationRelay frame loop (`setup`, `prompt`, `interrupt`, `dtmf`, `error`). |
-| `/ws/ui/{caller_id}` | `WS` | Read-only push | `interfaces/ws/ui_ws.py` | Streams `STATE_UPDATE` and `SESSION_ENDED` JSON events to the React UI. |
+| `/health` | `GET` | Public | `interfaces/http/health.py` | Reports `status`, `kill_switch`, `active_calls`, `chapters`, `enforce_signatures`, `usage_alert_usd`, `usage_kill_switch_usd`, and `twilio_configured`. |
+| `/api/chapters` | `GET` | Public | `interfaces/http/chapters.py` | Returns `default_chapter_id` and public `ChapterSummary` metadata (excludes `npc_context`, `domain_scope`, `leads`, `epilogue`, and pricing floors). |
+| `/api/caller-memory` | `GET` | Public (`caller_id`, `chapter_id`) | `interfaces/http/caller_memory.py` | Returns allowlisted relationship stage, earned `known_name`, `alias_count`, attempt/win counts, and `last_verdict_code` (only when verified). |
+| `/api/caller-identity/rotate` | `POST` | IP limit (`10/hr`) | `interfaces/http/caller_memory.py` | Mints a fresh `caller_id` and copies today's `daily_seconds_used` so rotating identity never resets the FinOps quota. |
+| `/api/custom-story` | `POST` | Kill-switch (`503`) + IP limit (`STORY_RATE_LIMIT_PER_HOUR`, `5/hr`) | `interfaces/http/custom_story.py` | Generates, validates, and stores a 24h caller-scoped custom `StoryPack` (`stakes_tier` mapped in Python). Returns public fields only. |
+| `/api/deal/stage-escrow` | `POST` | `Idempotency-Key` (8–64 chars) + HMAC `ui_token` + session ownership | `interfaces/http/deal.py` | Debits caller budget into an idempotent escrow hold under `state_lock`. Mints `UETR-XXXX` and 4-digit `escrow_pin` once earnest is met; masks PIN on `SHORTFALL`. |
+| `/api/session-status` | `GET` | Public (`caller_id`, `chapter_id`) | `interfaces/http/verify.py` | Reports whether the caller's latest session released/verified intel so `DecryptTerminal` survives page reloads and PSTN wins. |
+| `/api/verify-intel` | `POST` | Public | `interfaces/http/verify.py` | Fuzzy-matches submitted sentence via `rapidfuzz` (`>= 85%`), atomically marks verified (awarding `+0.03` trust bonus on non-custom stories), and returns `PsychologicalDossier` with epilogue and Deal Grade. |
+| `/token` | `GET` | IP limit (`TOKEN_RATE_LIMIT_PER_HOUR`, `10/hr`) | `interfaces/http/token.py` | Mints short-lived Twilio `AccessToken` + `VoiceGrant` plus signed `ui_token` for `/ws/ui` and `/api/deal/stage-escrow`. |
+| `/twiml`, `/voice` | `POST` | `X-Twilio-Signature` (prod) + `FinOpsGuard` | `interfaces/http/twiml.py` | Renders `<ConversationRelay>` TwiML with story-aware `welcomeGreeting` (and callback hooks) or blocked `<Say><Hangup/></Response>`. |
+| `/twilio/call-status` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/twiml.py` | Records uncounted call duration delta and removes finished session from `SessionRegistry`. |
+| `/twilio/usage-trigger` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/finops.py` | Logs soft alert above `USAGE_ALERT_USD` and flips persistent `kill_switch_active` above `USAGE_KILL_SWITCH_USD`. |
+| `/ws/relay` | `WS` | `X-Twilio-Signature` (prod) | `interfaces/ws/relay_ws.py` | ConversationRelay loop (`setup`, `prompt`, `interrupt`, `dtmf`, `error`). |
+| `/ws/ui/{caller_id}` | `WS` | HMAC `ui_token` query param (`1008` on fail) | `interfaces/ws/ui_ws.py` | Pushes `STATE_UPDATE`, `SESSION_ENDED`, and `TRANSCRIPT` events. Masks `RELEASE_INTEL` text until decrypted. |
 
----
-
-## 2. ConversationRelay Turn & Barge-In Lifecycle
+## 2. Turn, Settlement & Barge-In Lifecycle
 
 1. **Setup (`type: "setup"`):**
-   - `TurnOrchestrator.bootstrap_session()` resolves `ChapterProfile`, hydrates `ReturningCallerContext` from `caller_chapter_memory`, picks a session-bound artifact sentence, inserts `call_sessions`, enforces `PSTN_MAX_DURATION_SEC` on `us_pstn`, and registers the `CallSession` in `SessionRegistry`.
-   - `AuctionTimer` (1s tick) and `IdleSilenceWatcher` (15s warn / 30s hangup) start concurrently.
+   `TurnOrchestrator.bootstrap_session()` resolves `ChapterProfile` and `StoryPack` (preset or caller-owned `dyn_*`), hydrates `caller_relationships` and story-scoped `caller_chapter_memory`, computes `recency_bucket` (`immediate`, `recent`, `same_day`, `later`), derives tier VOI economics (`market_clearing_price_usd`, ask, walkaway floor, rival start/ceiling, caller budget cap, and stage-adjusted earnest `%`), inserts `call_sessions`, caps `us_pstn` duration at `PSTN_MAX_DURATION_SEC`, and starts `AuctionTimer` (1s tick) and `IdleSilenceWatcher` (15s warn / 30s hangup).
 2. **Caller Utterance (`type: "prompt"` with `last: true`):**
-   - Previous in-flight turn tasks are cancelled.
-   - `session.touch()` resets idle silence tracking.
-   - **Fast Path** builds a `<600`-token system prompt from `ChapterProfile` + active tactic and streams tokens through `StreamingSanitizer` (stripping `*stage*`, `[brackets]`, markdown, emojis, URLs; normalizing `$50k` -> `50 grand`, `%` -> `percent`, `&` -> `and`; hard-capping non-terminal replies at 28 words on clause boundaries).
-   - **Slow Path** runs concurrently as an `asyncio.Task` calling `LLMGateway.evaluate_turn()` and passes `EvaluatorOutput` to `apply_evaluation()`.
-3. **Barge-In (`type: "interrupt"`):**
-   - `BargeInHandler.handle_interrupt()` executes the 5-step recovery:
-     1. Sets `ctx.abort_stream` and cancels `ctx.active_llm_task`.
-     2. Reads `utteranceUntilInterrupt`. If non-empty, rewrites `conversation_history[assistant_msg_index]` to `"{spoken} [INTERRUPTED BY CALLER]"`. If empty, pops the unplayed assistant turn.
-     3. Clears `ctx.assistant_msg_index`.
-     4. Calls `session.record_interrupt()` (more than 2 interrupts in 30s sets `interrupted_broker=True` for the Slow evaluator).
-     5. Waits for the next `prompt` (`last: true`) frame containing what the caller interrupted with.
-4. **Terminal Transitions (`WON`, `LOST_SUSPICION`, `LOST_PATIENCE`, `LOST_SOLD_TO_RIVAL`):**
-   - `TurnOrchestrator.hangup()` sends a single uninterruptible (`interruptible: false`, `preemptible: false`) `TextFrame` (`last: true`), followed immediately by `EndFrame` (`{"type": "end", "handoffData": ...}`), persists `call_sessions` and `caller_chapter_memory`, broadcasts `SESSION_ENDED`, and removes the session.
+   - Previous turn tasks are cancelled and `session.touch()` resets idle tracking.
+   - `eval_task` launches `build_slow_messages()` → `LLMGateway.evaluate_turn()`. `TurnOrchestrator` waits up to `EVAL_WAIT_MS` (`550ms` default, `1200ms` near terminal) before starting Fast speech.
+   - Under `session.state_lock`, `psych_engine.apply_turn()` runs `sanitize_evaluation()`, computes graded deltas, merges typed `MemoryEntry` slots (`fact`, `term`, `tell`, `unclear`), updates `CallerProfile` EMAs and archetype, evaluates identity/name claims and repeat-intel guards, parses offers/FX/multipliers, blocks cheap-talk `claimed_payment_sent` bluffs, applies non-cash leverage discounts (`0%–15%`), and selects the next tactic via utility scoring with cooldown and fatigue.
+   - `build_fast_messages()` streams the reply through `StreamingSanitizer` (stripping stage directions, markdown, emojis, URLs; normalizing `$50k` → `50 grand`, `%` → `percent`, `&` → `and`; capping non-terminal replies at 28 words on clause boundaries). `find_banned_phrases()` logs contraction-expanded phrase hits.
+   - If the evaluator fails, `consecutive_eval_failures` increments, stale private reads are cleared, the authoritative `DEAL:` block stays active, and the 3rd consecutive failure emits `[ANALYST DEGRADED — SCORING PAUSED; CHECK EVAL_MODEL]`.
+3. **Escrow & Two-Pillar Win Gate:**
+   - **Browser SDK:** Once offer clears the effective floor (`TERMS_AGREED`), the caller clicks **Stage Escrow** (`POST /api/deal/stage-escrow`), gets `UETR-XXXX` and a 4-digit PIN, then reads the PIN aloud or taps `#PIN#`.
+   - **US PSTN (no screen):** Once `TERMS_AGREED` and `compliance >= win_threshold - 0.10`, the orchestrator auto-arms voice escrow (`ESCROW_STAGED`) with a spoken PIN; caller confirms by voice or DTMF `#PIN#` (supports both single-frame `#4829#` and digit-by-digit frames).
+   - Reaching `compliance >= win_threshold` without verified payment holds at `FINAL_TEST` and never leaks the intel sentence.
+4. **Barge-In (`type: "interrupt"`):**
+   `BargeInHandler.handle_interrupt()` sets `ctx.abort_stream`, cancels `ctx.active_llm_task`, rewrites the last assistant message to `"{spoken} [INTERRUPTED BY CALLER]"` (or removes it if nothing played), clears `ctx.assistant_msg_index`, and calls `session.record_interrupt()` (more than 2 interrupts in 30s flags `interrupted_broker=True`).
+5. **Terminal Transitions (`WON`, `LOST_SUSPICION`, `LOST_PATIENCE`, `LOST_SOLD_TO_RIVAL`):**
+   `TurnOrchestrator.hangup()` sends one uninterruptible `TextFrame` (`last: true`) followed by `EndFrame`, persists `call_sessions`, updates `caller_chapter_memory` and `caller_relationships` (skipped for custom stories), broadcasts `SESSION_ENDED` (with `loss_fallout` on losses or `deal_efficiency_pct` / `deal_grade` on wins), and removes the session.
 
----
+## 3. SQLite WAL Persistence Model (`SCHEMA_VERSION = 5`)
 
-## 3. SQLite WAL Persistence Model
+Defined in `backend/src/app/infrastructure/persistence/sqlite/schema.sql` with `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, and `foreign_keys=ON`. Additive migrations run automatically in `database.py` from v1 through v5.
 
-Defined in `backend/src/app/infrastructure/persistence/sqlite/schema.sql` with `PRAGMA journal_mode=WAL`, `PRAGMA synchronous=NORMAL`, `PRAGMA busy_timeout=5000`, and `PRAGMA foreign_keys=ON`:
-
-1. **`caller_finops` (`caller_id` PK):**
-   - Tracks `daily_seconds_used` and `last_call_date` (`YYYY-MM-DD` UTC).
-   - Shared across all chapters so switching chapters never bypasses `MAX_DAILY_SECONDS_PER_CALLER` (`600s`).
-   - Resets automatically when `last_call_date != utc_today()`.
-2. **`caller_chapter_memory` (`(caller_id, chapter_id)` PK):**
-   - Tracks `last_outcome`, `last_difficulty`, `claimed_aliases` (JSON array), `exposed_weaknesses` (JSON array), and `total_attempts`.
-   - Isolated per chapter so Chapter 1 reputation does not leak into Chapter 2+.
-3. **`call_sessions` (`call_sid` PK):**
-   - Stores `caller_id`, `chapter_id`, `client_type`, `difficulty`, `session_intel_sentence`, `intel_released`, `intel_verified`, `call_status`, `final_state_json`, `duration_sec`, `created_at`, `ended_at`.
-   - `record_call_duration()` adds only `max(session.duration_sec, reported) - session.duration_sec` to `caller_finops`, making duplicate Twilio status callbacks idempotent.
-4. **`system_flags` (`flag_key` PK):**
-   - Stores `kill_switch_active` (`"false"` / `"true"`), surviving container restarts via the mounted `/data` volume.
+1. **`caller_finops` (`caller_id` PK):** `daily_seconds_used`, `last_call_date` (`YYYY-MM-DD` UTC). Shared across all chapters; copied on identity rotation.
+2. **`caller_chapter_memory` (`(caller_id, chapter_id)` PK):** Story-scoped case memory (`chapter_id` for default story, `chapter_id:story_id` for alternate presets). Holds `last_outcome`, `last_difficulty`, `claimed_aliases`, `exposed_weaknesses`, `total_attempts`, plus v4 columns: `wins`, `last_call_sid`, `last_story_id`, `last_lead_id` (server-only), `last_verdict_code` (set only after verification), `last_intel_released`, `last_intel_verified`, and `last_call_ended_at`.
+3. **`caller_relationships` (`(caller_id, chapter_id)` PK):** Chapter-wide NPC relationship and earned identity (`known_name`, `claimed_aliases`, `relationship_score`, `relationship_stage`, `total_calls`, `wins`, `consecutive_suspicion_losses`, `last_outcome`, `last_call_sid`, `last_story_id`, `last_call_ended_at`, `last_verdict_code`, `last_intel_verified`). Read-only for custom stories.
+4. **`call_sessions` (`call_sid` PK):** Audit log, `session_intel_sentence`, `intel_released`, `intel_verified`, `call_status`, `final_state_json`, `duration_sec`, `created_at`, `ended_at`. `record_call_duration()` adds only uncounted delta seconds so duplicate Twilio callbacks are idempotent.
+5. **`system_flags` (`flag_key` PK):** Stores persistent `kill_switch_active`.
+6. **`custom_stories` (`story_id` PK):** Owner-scoped (`caller_id`) custom `StoryPack` JSON with 24h UTC `expires_at`; expired rows are pruned lazily on insert.
+7. **`deal_settlements` (`id` PK, `UNIQUE(call_sid, idempotency_key)`):** Authenticated escrow hold audit log preventing double-debits on retries.
