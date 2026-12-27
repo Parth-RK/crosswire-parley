@@ -69,3 +69,7 @@ Desktop.ini
 *.swo
 .idea/
 .vscode/
+
+# --- Local AI agent config ---
+AGENTS.md
+.agents/
