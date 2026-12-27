@@ -70,13 +70,16 @@ export function useBrokerSocket(
   const entryCounterRef = useRef(0);
   const latestTurnRef = useRef(0);
   const latestStateSigRef = useRef("");
+  const latestEvalFailedRef = useRef(false);
   const evalBaselineTurnRef = useRef<number | null>(null);
   const evalBaselineSigRef = useRef<string | null>(null);
+  const evalBaselineFailedRef = useRef(false);
   const evalTimeoutRef = useRef<number | null>(null);
 
   const clearEvaluating = useCallback(() => {
     evalBaselineTurnRef.current = null;
     evalBaselineSigRef.current = null;
+    evalBaselineFailedRef.current = false;
     if (evalTimeoutRef.current !== null) {
       window.clearTimeout(evalTimeoutRef.current);
       evalTimeoutRef.current = null;
@@ -88,6 +91,7 @@ export function useBrokerSocket(
     lastCallSidRef.current = null;
     latestTurnRef.current = 0;
     latestStateSigRef.current = "";
+    latestEvalFailedRef.current = false;
     clearEvaluating();
     setState(null);
     setTranscript([]);
@@ -134,14 +138,20 @@ export function useBrokerSocket(
           latestTurnRef.current = payload.turn_count;
           const nextSig = stateEvalSignature(payload);
           latestStateSigRef.current = nextSig;
-          // Ignore timer ticks that carry the bumped turn_count before the slow evaluator changes state.
+          latestEvalFailedRef.current = payload.evaluation_failed;
+          // Ignore timer ticks that carry the bumped turn_count or stale evaluation_failed before the slow evaluator finishes.
           const evalChanged =
             evalBaselineTurnRef.current !== null &&
             payload.turn_count > evalBaselineTurnRef.current &&
             nextSig !== evalBaselineSigRef.current;
+          const newlyFailed =
+            payload.evaluation_failed &&
+            !evalBaselineFailedRef.current &&
+            evalBaselineTurnRef.current !== null &&
+            payload.turn_count > evalBaselineTurnRef.current;
           if (
             payload.event === "SESSION_ENDED" ||
-            payload.evaluation_failed ||
+            newlyFailed ||
             evalChanged
           ) {
             clearEvaluating();
@@ -161,6 +171,7 @@ export function useBrokerSocket(
           if (role === "caller") {
             evalBaselineTurnRef.current = latestTurnRef.current;
             evalBaselineSigRef.current = latestStateSigRef.current;
+            evalBaselineFailedRef.current = latestEvalFailedRef.current;
             if (evalTimeoutRef.current !== null) {
               window.clearTimeout(evalTimeoutRef.current);
             }

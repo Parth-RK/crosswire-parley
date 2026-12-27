@@ -215,4 +215,61 @@ describe("useBrokerSocket", () => {
     });
     expect(result.current.isEvaluating).toBe(false);
   });
+
+  it("keeps isEvaluating true when a timer tick carries a stale evaluation_failed flag from the previous turn", () => {
+    const failedTurn1 = {
+      event: "STATE_UPDATE",
+      chapter_id: "chapter_alpha",
+      call_sid: "CA123",
+      turn_count: 1,
+      time_limit_sec: 240,
+      time_remaining_sec: 55,
+      compliance: 0.2,
+      suspicion: 0.3,
+      patience: 0.8,
+      leverage_exposed: 0,
+      active_tactic: "MIRRORING",
+      caller_lies_detected: 0,
+      memory_flags: [],
+      intel_released: false,
+      call_status: "ACTIVE",
+      last_intent: null,
+      last_tone: null,
+      last_delta: null,
+      contradiction_detail: null,
+      evaluation_failed: true,
+    };
+
+    const { result } = renderHook(() => useBrokerSocket("caller-1", "tok-ok"));
+    const ws = FakeWebSocket.instances[0];
+
+    act(() => {
+      ws.emitOpen();
+      ws.emitMessage(failedTurn1);
+      ws.emitMessage({
+        event: "TRANSCRIPT",
+        role: "caller",
+        text: "Next offer.",
+      });
+    });
+    expect(result.current.isEvaluating).toBe(true);
+
+    // Timer tick carries bumped turn_count=2 with stale evaluation_failed=true.
+    act(() => {
+      ws.emitMessage({ ...failedTurn1, turn_count: 2, time_remaining_sec: 54 });
+    });
+    expect(result.current.isEvaluating).toBe(true);
+
+    // Turn 2 succeeds with updated state -> clears immediately.
+    act(() => {
+      ws.emitMessage({
+        ...failedTurn1,
+        turn_count: 2,
+        compliance: 0.35,
+        last_intent: "leverage",
+        evaluation_failed: false,
+      });
+    });
+    expect(result.current.isEvaluating).toBe(false);
+  });
 });

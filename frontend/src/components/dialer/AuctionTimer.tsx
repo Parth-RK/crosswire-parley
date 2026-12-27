@@ -48,25 +48,30 @@ export function AuctionTimer({
   npcCodename,
   rivalLabel,
 }: AuctionTimerProps) {
-  const fallback = Math.min(totalSeconds, seconds ?? totalSeconds);
-  const [remaining, setRemaining] = useState(fallback);
+  const synced = Math.min(totalSeconds, Math.max(0, seconds ?? totalSeconds));
+  const [tick, setTick] = useState({ synced, totalSeconds, elapsed: 0 });
+  const elapsed =
+    tick.synced === synced && tick.totalSeconds === totalSeconds
+      ? tick.elapsed
+      : 0;
+  const remaining = Math.max(0, synced - elapsed);
   const [announcement, setAnnouncement] = useState("");
   const announcedRef = useRef<"none" | "warning" | "critical">("none");
   const active = running && (!callStatus || callStatus === "ACTIVE");
 
   useEffect(() => {
-    setRemaining(Math.min(totalSeconds, Math.max(0, seconds ?? totalSeconds)));
-  }, [seconds, totalSeconds]);
-
-  useEffect(() => {
     if (!active) return;
     const id = window.setInterval(() => {
-      setRemaining((current) => Math.max(0, current - 1));
+      setTick((current) =>
+        current.synced === synced && current.totalSeconds === totalSeconds
+          ? { ...current, elapsed: current.elapsed + 1 }
+          : { synced, totalSeconds, elapsed: 1 },
+      );
     }, 1000);
     return () => {
       window.clearInterval(id);
     };
-  }, [active]);
+  }, [active, synced, totalSeconds]);
 
   const progress = useMemo(() => {
     if (totalSeconds <= 0) return 0;
@@ -219,9 +224,9 @@ export function AuctionTimer({
             {currentStatus}
           </div>
           <p className="mt-2 text-sm leading-relaxed text-noir-300">
-            {critical && running
+            {critical && active
               ? `${rivalLabel} is moving. Close the deal or lose the artifact.`
-              : warning && running
+              : warning && active
                 ? "The window is closing. Every stall costs patience."
                 : `${npcCodename} controls the clock. You control the pressure.`}
           </p>
@@ -236,8 +241,8 @@ export function AuctionTimer({
             </div>
             <div className="border border-noir-700 bg-noir-950/60 px-2 py-1.5">
               <div className="text-noir-500">fuse</div>
-              <div className={critical ? "text-alert" : "text-noir-200"}>
-                {critical ? "lit" : "cold"}
+              <div className={critical && active ? "text-alert" : "text-noir-200"}>
+                {critical && active ? "lit" : "cold"}
               </div>
             </div>
           </div>

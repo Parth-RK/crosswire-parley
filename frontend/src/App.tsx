@@ -156,6 +156,9 @@ export default function App() {
     } else {
       setLiveStartedAt(null);
     }
+    if (voice.status === "error") {
+      pendingDifficultyRef.current = null;
+    }
   }, [voice.status]);
 
   useEffect(() => {
