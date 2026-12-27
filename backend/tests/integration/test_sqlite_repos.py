@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.bootstrap.config import Settings
-from app.domain.models.evaluation import CallerIntent, CallerTone
+from app.domain.models.evaluation import CallerTone, MoveType
 from app.infrastructure.chapters.json_catalog import JsonChapterCatalog
 from app.infrastructure.llm.litellm_gateway import (
     EvaluatorParseError,
@@ -158,13 +158,15 @@ def test_settings_contract() -> None:
 
 def test_litellm_json_extraction_and_validation() -> None:
     valid = (
-        '{"caller_intent": "STRONG_LEVERAGE", "caller_tone": "CONFIDENT", '
-        '"contradiction_detected": false, "contradiction_detail": null, '
-        '"new_memory_flags": ["claimed_budget_50k"], "evaluation_failed": true}'
+        '{"primary_move": "LEVERAGE_PLAY", "caller_tone": "CONFIDENT", '
+        '"conflict_kind": "none", "conflict_severity": 0.0, '
+        '"signals": {"move_strength": 0.85, "credibility": 0.8}, '
+        '"memory_updates": [{"kind": "term", "key": "offer_amount", "value": "$50k"}], '
+        '"evaluation_failed": true}'
     )
-    assert extract_json_object(f"```json\n{valid}\n```")["caller_intent"] == "STRONG_LEVERAGE"
+    assert extract_json_object(f"```json\n{valid}\n```")["primary_move"] == "LEVERAGE_PLAY"
     parsed = parse_evaluator_output(valid)
-    assert parsed.caller_intent is CallerIntent.STRONG_LEVERAGE
+    assert parsed.primary_move is MoveType.LEVERAGE_PLAY
     assert parsed.caller_tone is CallerTone.CONFIDENT
     assert parsed.evaluation_failed is False
     with pytest.raises(EvaluatorParseError):
@@ -172,7 +174,10 @@ def test_litellm_json_extraction_and_validation() -> None:
 
 
 async def test_litellm_gateway_streaming_and_safe_fallback(monkeypatch) -> None:
+    captured_kwargs: list[dict] = []
+
     async def fake_acompletion(**kwargs):
+        captured_kwargs.append(kwargs)
         if kwargs.get("stream"):
             async def chunks():
                 for token in ("Fifty ", "", "grand?"):
@@ -187,12 +192,16 @@ async def test_litellm_gateway_streaming_and_safe_fallback(monkeypatch) -> None:
         "app.infrastructure.llm.litellm_gateway.litellm.acompletion",
         fake_acompletion,
     )
-    gw = LiteLLMGateway(fast_model="test/fast", eval_model="test/eval")
+    gw = LiteLLMGateway(fast_model="gemini/gemini-2.5-flash", eval_model="gemini/gemini-2.5-flash")
     tokens = [t async for t in gw.stream_reply([{"role": "user", "content": "hi"}])]
     assert tokens == ["Fifty ", "grand?"]
+    assert captured_kwargs[0]["reasoning_effort"] == "none"
+    assert captured_kwargs[0]["max_tokens"] == 100
 
     eval_out = await gw.evaluate_turn([{"role": "user", "content": "hi"}])
-    assert eval_out.caller_intent is CallerIntent.VAGUE_OR_STALL
+    assert captured_kwargs[1]["reasoning_effort"] == "none"
+    assert captured_kwargs[1]["max_tokens"] == 350
+    assert eval_out.primary_move is MoveType.HEDGING_OR_STALL
     assert eval_out.caller_tone is CallerTone.CALM
     assert eval_out.evaluation_failed is True
 

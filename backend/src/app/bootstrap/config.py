@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # --- LiteLLM dual-path models ---
     fast_model: str = "gemini/gemini-2.5-flash"
     eval_model: str = "gemini/gemini-2.5-flash"
+    fast_max_tokens: int = Field(default=100, gt=0)
+    eval_max_tokens: int = Field(default=350, gt=0)
+    eval_wait_ms: int = Field(default=550, ge=0)
+    disable_thinking: bool = True
     gemini_api_key: str = ""
     openai_api_key: str = ""
     anthropic_api_key: str = ""

@@ -21,16 +21,20 @@ class DifficultyConfig(BaseModel):
     suspicion_multiplier: float = Field(gt=0.0)
     patience_decay: float = Field(ge=0.0, le=1.0)
     accent: str
+    speech_style: str = ""
     opening_line: str
     voice_id: str | None = None
 
 
 class TacticPattern(BaseModel):
-    """Prompt instruction, fallback spoken line, and UI metadata for a tactic."""
+    """Prompt instruction, craft guidance, fallback line, and UI metadata for a tactic."""
 
     name: str
     source: str
     summary: str
+    objective: str = ""
+    tone_shift: str = ""
+    anti_pattern: str = ""
     prompt_instruction: str
     fallback_line: str
 
@@ -51,6 +55,9 @@ class PersonaConfig(BaseModel):
     dtmf_reactions: DTMFReactions
     terminal_lines: dict[str, str]
     returning_hooks: dict[str, str]
+    voice_traits: list[str] = Field(default_factory=list)
+    banned_phrases: list[str] = Field(default_factory=list)
+    social_rules: list[str] = Field(default_factory=list)
 
 
 class ChapterProfile(BaseModel):

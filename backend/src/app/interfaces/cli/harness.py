@@ -202,6 +202,7 @@ async def _async_main(args: argparse.Namespace) -> int:
             idle_warn_sec=settings.idle_silence_warn_sec,
             idle_hangup_sec=settings.idle_silence_hangup_sec,
             pstn_max_duration_sec=settings.pstn_max_duration_sec,
+            eval_wait_ms=settings.eval_wait_ms,
         )
 
         if args.adversarial:

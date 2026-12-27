@@ -78,6 +78,9 @@ class AppContainer:
             gateway = llm or LiteLLMGateway(
                 fast_model=settings.fast_model,
                 eval_model=settings.eval_model,
+                fast_max_tokens=settings.fast_max_tokens,
+                eval_max_tokens=settings.eval_max_tokens,
+                disable_thinking=settings.disable_thinking,
             )
             registry = SessionRegistry(settings.max_concurrent_calls)
             hub = ui_hub or UIHub()
@@ -123,6 +126,7 @@ class AppContainer:
                 idle_warn_sec=settings.idle_silence_warn_sec,
                 idle_hangup_sec=settings.idle_silence_hangup_sec,
                 pstn_max_duration_sec=settings.pstn_max_duration_sec,
+                eval_wait_ms=settings.eval_wait_ms,
                 on_turn_metrics=latency.record,
             )
             return cls(

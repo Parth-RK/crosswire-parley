@@ -73,18 +73,38 @@ def _chunk_text(chunk: Any) -> str:
     return ""
 
 
+def _thinking_kwargs(model: str, disable_thinking: bool) -> dict[str, Any]:
+    """Return provider-compatible kwargs to disable hidden reasoning tokens."""
+    if not disable_thinking:
+        return {}
+    if model.startswith(("gemini/", "openai/", "vertex_ai/")):
+        return {"reasoning_effort": "none"}
+    return {}
+
+
 class LiteLLMGateway:
     """Async LiteLLM adapter implementing the LLMGateway protocol."""
 
-    def __init__(self, *, fast_model: str, eval_model: str) -> None:
+    def __init__(
+        self,
+        *,
+        fast_model: str,
+        eval_model: str,
+        fast_max_tokens: int = 100,
+        eval_max_tokens: int = 350,
+        disable_thinking: bool = True,
+    ) -> None:
         self.fast_model = fast_model
         self.eval_model = eval_model
+        self.fast_max_tokens = fast_max_tokens
+        self.eval_max_tokens = eval_max_tokens
+        self.disable_thinking = disable_thinking
 
     async def stream_reply(
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 60,
+        max_tokens: int | None = None,
         temperature: float = 0.7,
     ) -> AsyncIterator[str]:
         """Yield token deltas from the blocking voice-path model."""
@@ -92,8 +112,9 @@ class LiteLLMGateway:
             model=self.fast_model,
             messages=messages,
             stream=True,
-            max_tokens=max_tokens,
+            max_tokens=max_tokens if max_tokens is not None else self.fast_max_tokens,
             temperature=temperature,
+            **_thinking_kwargs(self.fast_model, self.disable_thinking),
         )
         async for chunk in response:
             text = _chunk_text(chunk)
@@ -104,7 +125,7 @@ class LiteLLMGateway:
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 150,
+        max_tokens: int | None = None,
     ) -> EvaluatorOutput:
         """Run the Slow-path JSON classifier at temperature 0 (raises on bad output)."""
         response = await litellm.acompletion(
@@ -112,7 +133,8 @@ class LiteLLMGateway:
             messages=messages,
             response_format={"type": "json_object"},
             temperature=0.0,
-            max_tokens=max_tokens,
+            max_tokens=max_tokens if max_tokens is not None else self.eval_max_tokens,
+            **_thinking_kwargs(self.eval_model, self.disable_thinking),
         )
         try:
             content = response.choices[0].message.content or ""
@@ -124,7 +146,7 @@ class LiteLLMGateway:
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 150,
+        max_tokens: int | None = None,
     ) -> EvaluatorOutput:
         """Evaluator entry point that degrades safely instead of breaking a call."""
         try:

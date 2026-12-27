@@ -139,7 +139,9 @@ def test_relay_websocket_roundtrip_and_ui_bus(tmp_path) -> None:
                     break
 
             assert updated_ui.get("turn_count") == 1
-            assert updated_ui.get("last_intent") == "CONCRETE_OFFER"
+            assert updated_ui.get("eval_seq") == 1
+            assert updated_ui.get("last_move") == "OFFER_OR_CONCESSION"
+            assert updated_ui.get("last_intent") == "OFFER_OR_CONCESSION"
             assert updated_ui.get("last_delta") is not None
             assert updated_ui.get("evaluation_failed") is False
             assert seen_caller

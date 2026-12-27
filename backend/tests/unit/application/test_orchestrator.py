@@ -21,8 +21,22 @@ from app.application.prompts.fast_prompt import (
 from app.application.services.call_session import SessionRegistry
 from app.application.services.turn_orchestrator import TurnOrchestrator
 from app.domain.models.chapter import ChapterProfile
-from app.domain.models.evaluation import CallerIntent, CallerTone, EvaluatorOutput
-from app.domain.models.state import CallStatus, ClientType, Difficulty, TacticID
+from app.domain.models.evaluation import (
+    CallerTone,
+    ConflictKind,
+    EvaluatorOutput,
+    MemoryKind,
+    MemoryUpdate,
+    MoveType,
+    SituationalSignals,
+)
+from app.domain.models.state import (
+    CallStatus,
+    ClientType,
+    Difficulty,
+    MemoryEntry,
+    TacticID,
+)
 from app.domain.services.psych_engine import new_state
 
 
@@ -49,11 +63,14 @@ async def test_stale_evaluator_merges_only_memory_flags(
     before = session.state.model_copy(deep=True)
 
     stale = EvaluatorOutput(
-        caller_intent=CallerIntent.HOSTILE_OR_INJECT,
+        primary_move=MoveType.HOSTILE_OR_INJECT,
         caller_tone=CallerTone.HOSTILE,
-        contradiction_detected=True,
-        contradiction_detail="late lie",
-        new_memory_flags=["late_flag"],
+        conflict_kind=ConflictKind.HARD_FACT_LIE,
+        conflict_severity=0.9,
+        conflict_detail="late lie",
+        memory_updates=[
+            MemoryUpdate(kind=MemoryKind.FACT, key="late_fact", value="late_value")
+        ],
     )
     await orchestrator.apply_evaluation(session, eval_turn=3, evaluation=stale)
 
@@ -61,7 +78,7 @@ async def test_stale_evaluator_merges_only_memory_flags(
     assert session.state.suspicion == before.suspicion
     assert session.state.patience == before.patience
     assert session.state.leverage_exposed == before.leverage_exposed
-    assert "late_flag" in session.state.memory_flags
+    assert "late_fact=late_value" in session.state.memory_flags
     assert session.state.caller_lies_detected == before.caller_lies_detected
 
 
@@ -130,8 +147,9 @@ def test_fast_and_slow_prompts_hydrate_from_chapter(
 
     prompt = build_fast_system_prompt(state, broker_profile)
     assert "The Broker" in prompt
-    assert "HARD" in prompt
-    assert "FINAL_TEST" in prompt
+    assert "Cold Eastern European" in prompt
+    assert "Final Test" in prompt
+    assert "win threshold" not in prompt.lower()
     assert state.session_intel_sentence not in prompt
     assert len(prompt.split()) < 450
 
@@ -154,7 +172,9 @@ def test_fast_and_slow_prompts_hydrate_from_chapter(
         recent_history=[{"role": "assistant", "content": "Why should I trust you?"}],
     )
     assert slow[0]["role"] == "system"
-    assert "the_broker" in slow[1]["content"]
+    assert "FIXED FACTS:" in slow[1]["content"]
+    assert "OPEN TERMS:" in slow[1]["content"]
+    assert "DIFFICULTY: HARD" in slow[1]["content"]
     assert "My partner Sarah" in slow[1]["content"]
     assert "The red ledger" in terminal_line(
         broker_profile, CallStatus.WON, state.session_intel_sentence
@@ -165,11 +185,9 @@ async def test_near_terminal_turn_skips_fast_stream_and_masks_wiretap(
     broker_profile: ChapterProfile,
 ) -> None:
     win_eval = EvaluatorOutput(
-        caller_intent=CallerIntent.STRONG_LEVERAGE,
+        primary_move=MoveType.LEVERAGE_PLAY,
         caller_tone=CallerTone.CONFIDENT,
-        contradiction_detected=False,
-        contradiction_detail=None,
-        new_memory_flags=[],
+        signals=SituationalSignals(move_strength=0.9, credibility=0.9),
     )
     ui_bus = InMemoryUIEventBus()
     orchestrator = TurnOrchestrator(
@@ -218,14 +236,20 @@ async def test_barge_in_keeps_eval_running_and_resets_interrupt_flag(
 
     class ScoringSlowLLM(SlowStreamLLMGateway):
         async def evaluate_turn(
-            self, messages: list[dict[str, str]], *, max_tokens: int = 150
+            self, messages: list[dict[str, str]], *, max_tokens: int | None = None
         ) -> EvaluatorOutput:
             return EvaluatorOutput(
-                caller_intent=CallerIntent.STRONG_LEVERAGE,
+                primary_move=MoveType.LEVERAGE_PLAY,
                 caller_tone=CallerTone.CONFIDENT,
-                contradiction_detected=True,
-                contradiction_detail="solo vs partner",
-                new_memory_flags=["claimed_solo_operator"],
+                conflict_kind=ConflictKind.HARD_FACT_LIE,
+                conflict_severity=0.9,
+                conflict_fact_key="team_structure",
+                conflict_detail="solo vs partner",
+                memory_updates=[
+                    MemoryUpdate(
+                        kind=MemoryKind.FACT, key="team_structure", value="solo"
+                    )
+                ],
             )
 
     ui_bus = InMemoryUIEventBus()
@@ -237,6 +261,7 @@ async def test_barge_in_keeps_eval_running_and_resets_interrupt_flag(
         memory_repo=memory_repo,
         registry=SessionRegistry(max_concurrent=3),
         ui_bus=ui_bus,
+        eval_wait_ms=0,
     )
     session = await orchestrator.bootstrap_session(
         call_sid="CA-BARGE-SCORE",
@@ -245,6 +270,18 @@ async def test_barge_in_keeps_eval_running_and_resets_interrupt_flag(
         chapter_id="the_broker",
         difficulty=Difficulty.MEDIUM,
         client_type=ClientType.BROWSER_SDK,
+    )
+    session.state = session.state.model_copy(
+        update={
+            "memory_entries": [
+                MemoryEntry(
+                    kind=MemoryKind.FACT,
+                    key="team_structure",
+                    value="solo",
+                    turn_recorded=1,
+                )
+            ]
+        }
     )
     assert session.last_activity > session.started_at
     session.interrupted_broker = True
@@ -286,11 +323,9 @@ async def test_easy_strong_leverage_jump_waits_for_eval_and_skips_double_reply(
     broker_profile: ChapterProfile,
 ) -> None:
     win_eval = EvaluatorOutput(
-        caller_intent=CallerIntent.STRONG_LEVERAGE,
+        primary_move=MoveType.LEVERAGE_PLAY,
         caller_tone=CallerTone.CONFIDENT,
-        contradiction_detected=False,
-        contradiction_detail=None,
-        new_memory_flags=[],
+        signals=SituationalSignals(move_strength=0.9, credibility=0.9),
     )
     orchestrator = TurnOrchestrator(
         llm=FakeLLMGateway(tokens=("This should never stream.",), evaluation=win_eval),

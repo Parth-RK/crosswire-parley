@@ -27,7 +27,7 @@ from app.application.services.call_session import (
 )
 from app.application.services.timers import AuctionTimer, IdleSilenceWatcher
 from app.domain.models.chapter import ChapterProfile
-from app.domain.models.evaluation import EvaluatorOutput, failed_evaluation
+from app.domain.models.evaluation import EvaluatorOutput, MemoryKind, failed_evaluation
 from app.domain.models.state import (
     TERMINAL_TACTICS,
     CallStatus,
@@ -40,8 +40,9 @@ from app.domain.services.psych_engine import (
     apply_turn,
     clamp01,
     max_turn_bounds,
-    merge_memory_flags,
+    merge_memory_entries,
     new_state,
+    project_memory_flags,
 )
 from app.domain.services.sanitizer import StreamingSanitizer
 from app.domain.services.verifier import pick_artifact
@@ -76,6 +77,7 @@ class TurnOrchestrator:
         idle_warn_sec: int = 15,
         idle_hangup_sec: int = 30,
         pstn_max_duration_sec: int = 240,
+        eval_wait_ms: int = 550,
         on_turn_metrics: LatencyCallback | None = None,
     ) -> None:
         self.llm = llm
@@ -88,6 +90,7 @@ class TurnOrchestrator:
         self.idle_warn_sec = idle_warn_sec
         self.idle_hangup_sec = idle_hangup_sec
         self.pstn_max_duration_sec = pstn_max_duration_sec
+        self.eval_wait_ms = eval_wait_ms
         self.on_turn_metrics = on_turn_metrics
 
     async def bootstrap_session(
@@ -221,12 +224,14 @@ class TurnOrchestrator:
             or state.suspicion + max_susp_gain >= 1.0
             or state.patience - max_pat_loss <= 0.0
         )
-        if near_terminal:
+        # Bounded perceive-then-speak: wait briefly for the current turn's read (longer near terminal).
+        wait_sec = 1.2 if near_terminal else max(0.0, self.eval_wait_ms / 1000.0)
+        if wait_sec > 0:
             with contextlib.suppress(asyncio.TimeoutError, Exception):
-                await asyncio.wait_for(asyncio.shield(eval_task), timeout=1.2)
-            if session.state.is_terminal and not session.closing:
-                await self.hangup(session, sink)
-                return
+                await asyncio.wait_for(asyncio.shield(eval_task), timeout=wait_sec)
+        if session.state.is_terminal and not session.closing:
+            await self.hangup(session, sink)
+            return
 
         ctx.assistant_msg_index = len(session.conversation_history)
         session.conversation_history.append({"role": "assistant", "content": ""})
@@ -396,10 +401,18 @@ class TurnOrchestrator:
             state = session.state
             if eval_turn < state.turn_count - 1:
                 stale = True
-                merged = merge_memory_flags(
-                    state.memory_flags, evaluation.new_memory_flags
+                merged_entries = merge_memory_entries(
+                    state.memory_entries,
+                    evaluation.memory_updates,
+                    eval_turn,
+                    asr_low=evaluation.signals.asr_clarity < 0.45,
                 )
-                session.state = state.model_copy(update={"memory_flags": merged})
+                session.state = state.model_copy(
+                    update={
+                        "memory_entries": merged_entries,
+                        "memory_flags": project_memory_flags(merged_entries),
+                    }
+                )
                 logger.info(
                     "Discarding stale evaluator turn %s (current %s) for %s",
                     eval_turn,
@@ -557,7 +570,11 @@ class TurnOrchestrator:
                 intel_released=state.intel_released,
             )
             if state.call_status is not CallStatus.ACTIVE:
-                weaknesses = list(state.memory_flags[-5:])
+                weaknesses = [
+                    f"{e.key}: {e.value}"
+                    for e in state.memory_entries
+                    if e.kind is MemoryKind.TELL
+                ][-5:]
                 if state.last_contradiction_detail:
                     weaknesses.append(state.last_contradiction_detail)
                 await self.memory_repo.update_caller_memory(
@@ -566,9 +583,10 @@ class TurnOrchestrator:
                     outcome=state.call_status.value,
                     difficulty=state.difficulty.value,
                     aliases=[
-                        flag[5:]
-                        for flag in state.memory_flags
-                        if flag.startswith("name_") and len(flag) > 5
+                        e.value
+                        for e in state.memory_entries
+                        if e.kind is MemoryKind.FACT
+                        and e.key in ("caller_name", "alias", "name")
                     ],
                     weaknesses=weaknesses,
                 )

@@ -12,7 +12,14 @@ import pytest
 from app.application.ports.chapters import ChapterNotFoundError
 from app.application.ports.repositories import CallSessionRecord
 from app.domain.models.chapter import ChapterProfile
-from app.domain.models.evaluation import CallerIntent, CallerTone, EvaluatorOutput
+from app.domain.models.evaluation import (
+    CallerTone,
+    EvaluatorOutput,
+    MemoryKind,
+    MemoryUpdate,
+    MoveType,
+    SituationalSignals,
+)
 from app.domain.models.state import ReturningCallerContext
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -51,18 +58,21 @@ class FakeLLMGateway:
     ) -> None:
         self.tokens = tokens
         self.evaluation = evaluation or EvaluatorOutput(
-            caller_intent=CallerIntent.CONCRETE_OFFER,
+            primary_move=MoveType.OFFER_OR_CONCESSION,
             caller_tone=CallerTone.CONFIDENT,
-            contradiction_detected=False,
-            contradiction_detail=None,
-            new_memory_flags=["offered_wire"],
+            signals=SituationalSignals(move_strength=0.75, credibility=0.75),
+            memory_updates=[
+                MemoryUpdate(
+                    kind=MemoryKind.TERM, key="payment_method", value="wire"
+                )
+            ],
         )
 
     async def stream_reply(
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 60,
+        max_tokens: int | None = None,
         temperature: float = 0.7,
     ) -> AsyncIterator[str]:
         for token in self.tokens:
@@ -72,7 +82,7 @@ class FakeLLMGateway:
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 150,
+        max_tokens: int | None = None,
     ) -> EvaluatorOutput:
         return self.evaluation
 

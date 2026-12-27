@@ -15,7 +15,7 @@ class LLMGateway(Protocol):
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 60,
+        max_tokens: int | None = None,
         temperature: float = 0.7,
     ) -> AsyncIterator[str]:
         """Stream Fast-path reply tokens."""
@@ -25,7 +25,7 @@ class LLMGateway(Protocol):
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 150,
+        max_tokens: int | None = None,
     ) -> EvaluatorOutput:
-        """Classify caller intent, tone, contradictions, and memory flags."""
+        """Analyze caller move, tone, signals, conflicts, and typed memory updates."""
         ...

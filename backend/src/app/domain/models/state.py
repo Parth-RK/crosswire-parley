@@ -1,4 +1,4 @@
-"""Core psychological state vector, enums, and returning-caller context."""
+"""Core psychological state vector, typed memory, enums, and UI event models."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ from enum import Enum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.domain.models.evaluation import CallerArchetype, ConflictKind, MemoryKind
 
 
 class Difficulty(str, Enum):
@@ -51,6 +53,34 @@ class ClientType(str, Enum):
     US_PSTN = "us_pstn"
 
 
+class MemoryEntry(BaseModel):
+    """Typed slot in the NPC's per-call working memory."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    kind: MemoryKind
+    key: str = Field(min_length=1, max_length=48)
+    value: str = Field(min_length=1, max_length=80)
+    confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    turn_recorded: int = Field(default=0, ge=0)
+    supersedes: str | None = None
+
+
+class CallerProfile(BaseModel):
+    """Rolling EMA behavioral profile updated deterministically each turn."""
+
+    ema_evasion: float = Field(default=0.0, ge=0.0, le=1.0)
+    ema_credibility: float = Field(default=0.5, ge=0.0, le=1.0)
+    ema_hesitation: float = Field(default=0.0, ge=0.0, le=1.0)
+    ema_desperation: float = Field(default=0.0, ge=0.0, le=1.0)
+    ema_rapport: float = Field(default=0.5, ge=0.0, le=1.0)
+    hard_lies: int = Field(default=0, ge=0)
+    soft_tells: int = Field(default=0, ge=0)
+    hostile_count: int = Field(default=0, ge=0)
+    status_flex_count: int = Field(default=0, ge=0)
+    archetype: CallerArchetype = CallerArchetype.UNKNOWN
+
+
 class ReturningCallerContext(BaseModel):
     """Per-(caller_id, chapter_id) durable memory hydrated at call start."""
 
@@ -79,6 +109,7 @@ class UIEvent(BaseModel):
     chapter_id: str
     call_sid: str
     turn_count: int
+    eval_seq: int = 0
     time_limit_sec: int = 0
     time_remaining_sec: int
     compliance: float
@@ -87,11 +118,17 @@ class UIEvent(BaseModel):
     leverage_exposed: float
     active_tactic: TacticID
     caller_lies_detected: int
+    soft_tells: int = 0
     memory_flags: list[str]
+    memory_entries: list[dict[str, str | None]] = Field(default_factory=list)
     intel_released: bool
     call_status: CallStatus
     last_intent: str | None = None
+    last_move: str | None = None
     last_tone: str | None = None
+    conflict_kind: str = ConflictKind.NONE.value
+    reason_tags: list[str] = Field(default_factory=list)
+    caller_archetype: str = CallerArchetype.UNKNOWN.value
     last_delta: StateDelta | None = None
     contradiction_detail: str | None = None
     evaluation_failed: bool = False
@@ -107,6 +144,7 @@ class StateVector(BaseModel):
     chapter_id: str = "the_broker"
     difficulty: Difficulty
     turn_count: int = Field(default=0, ge=0)
+    eval_seq: int = Field(default=0, ge=0)
     time_limit_sec: int = Field(gt=0)
     time_remaining_sec: int = Field(ge=0)
     compliance: float = Field(ge=0.0, le=1.0)
@@ -115,12 +153,20 @@ class StateVector(BaseModel):
     leverage_exposed: float = Field(default=0.0, ge=0.0, le=1.0)
     active_tactic: TacticID
     tactic_history: list[TacticID] = Field(default_factory=list)
+    memory_entries: list[MemoryEntry] = Field(default_factory=list)
     memory_flags: list[str] = Field(default_factory=list)
+    caller_profile: CallerProfile = Field(default_factory=CallerProfile)
     caller_lies_detected: int = Field(default=0, ge=0)
     last_contradiction_detail: str | None = None
-    last_intent: str | None = None
+    last_conflict_kind: ConflictKind = ConflictKind.NONE
+    last_conflict_detail: str | None = None
+    last_move: str | None = None
     last_tone: str | None = None
     last_delta: StateDelta | None = None
+    last_reason_tags: list[str] = Field(default_factory=list)
+    last_private_read: str = ""
+    last_probe_target: str = ""
+    last_audio_clarity_low: bool = False
     last_evaluation_failed: bool = False
     session_intel_sentence: str
     intel_released: bool = False
@@ -155,11 +201,23 @@ class StateVector(BaseModel):
             if self.last_delta is not None
             else None
         )
+        public_entries = [
+            {
+                "kind": entry.kind.value,
+                "key": entry.key,
+                "value": entry.value,
+                "supersedes": entry.supersedes,
+            }
+            for entry in self.memory_entries
+            if entry.kind is not MemoryKind.ASR_UNCLEAR
+        ]
+        visible_move = None if self.last_evaluation_failed else self.last_move
         return UIEvent(
             event=event,
             chapter_id=self.chapter_id,
             call_sid=self.call_sid,
             turn_count=self.turn_count,
+            eval_seq=self.eval_seq,
             time_limit_sec=self.time_limit_sec,
             time_remaining_sec=self.time_remaining_sec,
             compliance=round(self.compliance, 4),
@@ -168,11 +226,17 @@ class StateVector(BaseModel):
             leverage_exposed=round(self.leverage_exposed, 4),
             active_tactic=self.active_tactic,
             caller_lies_detected=self.caller_lies_detected,
+            soft_tells=self.caller_profile.soft_tells,
             memory_flags=list(self.memory_flags),
+            memory_entries=public_entries,
             intel_released=self.intel_released,
             call_status=self.call_status,
-            last_intent=None if self.last_evaluation_failed else self.last_intent,
+            last_intent=visible_move,
+            last_move=visible_move,
             last_tone=None if self.last_evaluation_failed else self.last_tone,
+            conflict_kind=self.last_conflict_kind.value,
+            reason_tags=list(self.last_reason_tags),
+            caller_archetype=self.caller_profile.archetype.value,
             last_delta=rounded_delta,
             contradiction_detail=self.last_contradiction_detail,
             evaluation_failed=self.last_evaluation_failed,
