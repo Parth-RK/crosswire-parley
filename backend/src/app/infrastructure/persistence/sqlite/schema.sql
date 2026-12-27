@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS caller_finops (
     updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- 2. Chapter-isolated returning-caller memory
+-- 2. Story-scoped returning-caller case memory
 CREATE TABLE IF NOT EXISTS caller_chapter_memory (
     caller_id           TEXT NOT NULL,
     chapter_id          TEXT NOT NULL DEFAULT 'the_broker',
@@ -17,7 +17,36 @@ CREATE TABLE IF NOT EXISTS caller_chapter_memory (
     claimed_aliases     TEXT NOT NULL DEFAULT '[]',    -- JSON array
     exposed_weaknesses  TEXT NOT NULL DEFAULT '[]',    -- JSON array
     total_attempts      INTEGER NOT NULL DEFAULT 0,
+    wins                INTEGER NOT NULL DEFAULT 0,
+    last_call_sid       TEXT,
+    last_story_id       TEXT,
+    last_lead_id        TEXT,                          -- server-only
+    last_verdict_code   TEXT,                          -- populated ONLY after intel_verified = 1
+    last_intel_released INTEGER NOT NULL DEFAULT 0,
+    last_intel_verified INTEGER NOT NULL DEFAULT 0,
+    last_call_ended_at  TEXT,                          -- UTC ISO-8601
     updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (caller_id, chapter_id)
+);
+
+-- 6. Chapter-wide NPC relationship & identity memory (shared across preset jobs; read-only for custom)
+CREATE TABLE IF NOT EXISTS caller_relationships (
+    caller_id                     TEXT NOT NULL,
+    chapter_id                    TEXT NOT NULL,
+    known_name                    TEXT,
+    claimed_aliases               TEXT NOT NULL DEFAULT '[]',
+    relationship_score            REAL NOT NULL DEFAULT 0.20,
+    relationship_stage            TEXT NOT NULL DEFAULT 'STRANGER',
+    total_calls                   INTEGER NOT NULL DEFAULT 0,
+    wins                          INTEGER NOT NULL DEFAULT 0,
+    consecutive_suspicion_losses  INTEGER NOT NULL DEFAULT 0,
+    last_outcome                  TEXT NOT NULL DEFAULT 'NONE',
+    last_call_sid                 TEXT,
+    last_story_id                 TEXT,
+    last_call_ended_at            TEXT,
+    last_verdict_code             TEXT,
+    last_intel_verified           INTEGER NOT NULL DEFAULT 0,
+    updated_at                    TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (caller_id, chapter_id)
 );
 

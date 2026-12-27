@@ -11,7 +11,18 @@ from typing import Any, Self
 import aiosqlite
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+
+_MEMORY_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("wins", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_call_sid", "TEXT"),
+    ("last_story_id", "TEXT"),
+    ("last_lead_id", "TEXT"),
+    ("last_verdict_code", "TEXT"),
+    ("last_intel_released", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_intel_verified", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_call_ended_at", "TEXT"),
+)
 
 
 class Database:
@@ -70,13 +81,22 @@ class Database:
         return self
 
     async def _run_migrations(self, conn: aiosqlite.Connection) -> None:
-        """Ensure legacy v1 databases receive chapter_id columns cleanly."""
+        """Ensure legacy v1-v3 databases receive additive columns cleanly."""
         async with conn.execute("PRAGMA table_info(call_sessions)") as cursor:
-            cols = {row[1] for row in await cursor.fetchall()}
-        if "chapter_id" not in cols:
+            session_cols = {row[1] for row in await cursor.fetchall()}
+        if "chapter_id" not in session_cols:
             await conn.execute(
                 "ALTER TABLE call_sessions ADD COLUMN chapter_id TEXT NOT NULL DEFAULT 'the_broker'"
             )
+
+        async with conn.execute("PRAGMA table_info(caller_chapter_memory)") as cursor:
+            memory_cols = {row[1] for row in await cursor.fetchall()}
+        for col_name, col_ddl in _MEMORY_MIGRATION_COLUMNS:
+            if col_name not in memory_cols:
+                await conn.execute(
+                    f"ALTER TABLE caller_chapter_memory ADD COLUMN {col_name} {col_ddl}"
+                )
+
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     async def close(self) -> None:

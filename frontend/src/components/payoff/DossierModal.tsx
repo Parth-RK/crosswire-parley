@@ -30,9 +30,28 @@ const VULNERABILITY_LABEL: Record<string, string> = {
   none: "No Clear Weakness",
 };
 
+const STAGE_LABELS: Record<string, string> = {
+  BURNED: "Burned Line",
+  SUSPECT: "Flagged",
+  STRANGER: "Unknown Caller",
+  FAMILIAR: "Known Contact",
+  TRUSTED: "Trusted Buyer",
+  INNER_CIRCLE: "Regular",
+};
+
+function formatTrustDelta(delta: number): string {
+  const pct = Math.round(delta * 100);
+  return `${pct >= 0 ? "+" : ""}${pct}%`;
+}
+
 interface DossierModalProps {
   result: VerifyIntelResult | null;
   tactics: Record<string, TacticMetadata>;
+  relationshipDelta?: number | null;
+  relationshipStageBefore?: string | null;
+  relationshipStageAfter?: string | null;
+  knownName?: string | null;
+  nameRemembered?: boolean;
   onClose: () => void;
   onEscalate?: (tier: Difficulty) => void;
 }
@@ -40,6 +59,11 @@ interface DossierModalProps {
 export function DossierModal({
   result,
   tactics,
+  relationshipDelta,
+  relationshipStageBefore,
+  relationshipStageAfter,
+  knownName,
+  nameRemembered,
   onClose,
   onEscalate,
 }: DossierModalProps) {
@@ -139,6 +163,41 @@ export function DossierModal({
               {dossier.difficulty} MODE — {formatDuration(dossier.duration_sec)}{" "}
               — {similarity.toFixed(1)}% MATCH
             </p>
+            {(typeof relationshipDelta === "number" ||
+              (nameRemembered && knownName)) && (
+              <div className="mt-2 flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-[0.14em]">
+                {typeof relationshipDelta === "number" && (
+                  <span
+                    className={`border px-2 py-0.5 ${
+                      relationshipDelta >= 0
+                        ? "border-crt/40 bg-crt/10 text-crt"
+                        : "border-alert/40 bg-alert/10 text-alert"
+                    }`}
+                  >
+                    Trust:{" "}
+                    {STAGE_LABELS[relationshipStageBefore ?? "STRANGER"] ??
+                      titleCase(relationshipStageBefore ?? "STRANGER")}{" "}
+                    →{" "}
+                    {STAGE_LABELS[
+                      relationshipStageAfter ??
+                        relationshipStageBefore ??
+                        "STRANGER"
+                    ] ??
+                      titleCase(
+                        relationshipStageAfter ??
+                          relationshipStageBefore ??
+                          "STRANGER",
+                      )}{" "}
+                    ({formatTrustDelta(relationshipDelta)})
+                  </span>
+                )}
+                {nameRemembered && knownName && (
+                  <span className="border border-gold/40 bg-gold/10 px-2 py-0.5 text-gold">
+                    Name Logged: {knownName}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <button
             ref={closeButtonRef}

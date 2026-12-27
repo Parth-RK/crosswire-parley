@@ -12,7 +12,16 @@ from app.application.ports.chapters import ChapterCatalog
 from app.application.ports.llm import LLMGateway
 from app.bootstrap.config import Settings, get_settings
 from app.bootstrap.container import AppContainer
-from app.interfaces.http import chapters, custom_story, finops, health, token, twiml, verify
+from app.interfaces.http import (
+    caller_memory,
+    chapters,
+    custom_story,
+    finops,
+    health,
+    token,
+    twiml,
+    verify,
+)
 from app.interfaces.ws import relay_ws, ui_ws
 
 
@@ -52,6 +61,7 @@ def create_app(
 
     app.include_router(health.router)
     app.include_router(chapters.router)
+    app.include_router(caller_memory.router)
     app.include_router(custom_story.router)
     app.include_router(finops.router)
     app.include_router(twiml.router)

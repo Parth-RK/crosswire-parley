@@ -41,6 +41,39 @@ export interface MemoryEntryView {
   supersedes?: string | null;
 }
 
+export type RelationshipStage =
+  | "BURNED"
+  | "SUSPECT"
+  | "STRANGER"
+  | "FAMILIAR"
+  | "TRUSTED"
+  | "INNER_CIRCLE";
+
+export interface CallerMemoryResponse {
+  caller_id: string;
+  chapter_id: string;
+  story_id: string | null;
+  is_custom_story: boolean;
+  known_name: string | null;
+  alias_count: number;
+  relationship_stage: RelationshipStage;
+  relationship_label: string;
+  relationship_score: number;
+  total_calls: number;
+  total_attempts: number;
+  wins: number;
+  last_outcome: string;
+  last_call_ended_at: string | null;
+  last_verdict_code: string | null;
+  has_unverified_last_lead: boolean;
+  can_reset: boolean;
+}
+
+export interface RotateIdentityResponse {
+  new_caller_id: string;
+  finops_preserved: boolean;
+}
+
 export interface BrokerState {
   event: BrokerEventName;
   chapter_id: string;
@@ -70,6 +103,11 @@ export interface BrokerState {
   contradiction_detail: string | null;
   evaluation_failed: boolean;
   loss_fallout?: string | null;
+  relationship_stage?: RelationshipStage | string;
+  known_name?: string | null;
+  relationship_delta?: number | null;
+  relationship_stage_after?: RelationshipStage | string | null;
+  name_remembered_this_call?: boolean;
 }
 
 type TacticID = string;

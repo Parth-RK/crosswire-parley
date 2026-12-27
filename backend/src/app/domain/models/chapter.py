@@ -60,6 +60,7 @@ class StoryPack(BaseModel):
     tier_overlays: dict[Difficulty, TierStoryOverlay] = Field(default_factory=dict)
     loss_fallout: dict[str, str] = Field(default_factory=dict)
     returning_hooks: dict[str, str] = Field(default_factory=dict)
+    callback_hooks: dict[str, str] = Field(default_factory=dict)
     leads: list[IntelLead] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -152,6 +153,9 @@ class PersonaConfig(BaseModel):
     terminal_lines: dict[str, str]
     loss_fallout: dict[str, str] = Field(default_factory=dict)
     returning_hooks: dict[str, str]
+    callback_hooks: dict[str, str] = Field(default_factory=dict)
+    name_ask_hint: str = ""
+    repeat_intel_refusal_hint: str = ""
     voice_traits: list[str] = Field(default_factory=list)
     banned_phrases: list[str] = Field(default_factory=list)
     social_rules: list[str] = Field(default_factory=list)
@@ -354,10 +358,48 @@ class ChapterProfile(BaseModel):
         last_outcome: str | None,
         last_lie: str | None = None,
         story: StoryPack | None = None,
+        *,
+        known_name: str | None = None,
+        recency: str = "none",
+        intel_verified: bool = False,
+        last_verdict_code: str | None = None,
     ) -> str | None:
         if not last_outcome or last_outcome == "NONE":
             return None
         key = "LOST_SUSPICION" if last_outcome == "HUNG_UP" else last_outcome
+        spoken_lie = last_lie.replace("_", " ").strip() if last_lie else ""
+        verdict_short = (
+            last_verdict_code.split("//")[-1].strip().title()
+            if last_verdict_code
+            else "that last lead"
+        )
+        name_clean = known_name.strip() if known_name else ""
+        fmt = {
+            "last_lie": spoken_lie or "that story",
+            "known_name": name_clean or "caller",
+            "known_name_prefix": f"{name_clean}. " if name_clean else "",
+            "verdict_short": verdict_short,
+            "last_verdict_code": last_verdict_code or "that lead",
+        }
+
+        if recency in ("immediate", "recent"):
+            cb_key = (
+                "WON_VERIFIED_IMMEDIATE"
+                if key == "WON" and intel_verified
+                else (
+                    "WON_UNVERIFIED_IMMEDIATE"
+                    if key == "WON"
+                    else f"{key}_IMMEDIATE"
+                )
+            )
+            cb_template = (
+                story.callback_hooks.get(cb_key)
+                if story is not None and story.callback_hooks
+                else None
+            ) or self.persona.callback_hooks.get(cb_key)
+            if cb_template:
+                return cb_template.format(**fmt)
+
         template = (
             story.returning_hooks.get(key)
             if story is not None and story.returning_hooks
@@ -365,8 +407,8 @@ class ChapterProfile(BaseModel):
         ) or self.persona.returning_hooks.get(key)
         if not template:
             return None
-        spoken_lie = last_lie.replace("_", " ").strip() if last_lie else ""
-        return template.format(last_lie=spoken_lie or "that story")
+        rendered = template.format(**fmt)
+        return f"{name_clean}. {rendered}" if name_clean and "{known_name" not in template else rendered
 
     def resolve_opening_line(
         self,
@@ -374,15 +416,28 @@ class ChapterProfile(BaseModel):
         last_outcome: str | None = None,
         exposed_weaknesses: list[str] | None = None,
         story: StoryPack | None = None,
+        *,
+        known_name: str | None = None,
+        recency: str = "none",
+        intel_verified: bool = False,
+        last_verdict_code: str | None = None,
     ) -> str:
-        """Choose returning-caller taunt or story/tier opening line."""
+        """Choose returning-caller taunt, callback hook, or story/tier opening line."""
         active_story = story
         if active_story is None:
             active_story = self.default_story()
         # Custom one-shots skip returning hooks so prior calls never bleed into a fresh plot.
         if active_story is None or active_story.source != "custom":
             last_lie = exposed_weaknesses[-1] if exposed_weaknesses else None
-            hook = self.returning_hook(last_outcome, last_lie, story=active_story)
+            hook = self.returning_hook(
+                last_outcome,
+                last_lie,
+                story=active_story,
+                known_name=known_name,
+                recency=recency,
+                intel_verified=intel_verified,
+                last_verdict_code=last_verdict_code,
+            )
             if hook:
                 return hook
         if active_story is not None:

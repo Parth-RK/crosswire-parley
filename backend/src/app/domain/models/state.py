@@ -81,8 +81,17 @@ class CallerProfile(BaseModel):
     archetype: CallerArchetype = CallerArchetype.UNKNOWN
 
 
+class RelationshipStage(str, Enum):
+    BURNED = "BURNED"
+    SUSPECT = "SUSPECT"
+    STRANGER = "STRANGER"
+    FAMILIAR = "FAMILIAR"
+    TRUSTED = "TRUSTED"
+    INNER_CIRCLE = "INNER_CIRCLE"
+
+
 class ReturningCallerContext(BaseModel):
-    """Per-(caller_id, chapter_id) durable memory hydrated at call start."""
+    """Per-(caller_id, chapter/story) durable memory hydrated at call start."""
 
     caller_id: str
     chapter_id: str
@@ -91,6 +100,20 @@ class ReturningCallerContext(BaseModel):
     claimed_aliases: list[str] = Field(default_factory=list)
     exposed_weaknesses: list[str] = Field(default_factory=list)
     total_attempts: int = 0
+    known_name: str | None = None
+    relationship_score: float = Field(default=0.20, ge=0.0, le=1.0)
+    relationship_stage: RelationshipStage = RelationshipStage.STRANGER
+    total_calls: int = 0
+    wins: int = 0
+    consecutive_suspicion_losses: int = 0
+    last_call_sid: str | None = None
+    last_story_id: str | None = None
+    last_lead_id: str | None = None
+    last_verdict_code: str | None = None
+    last_intel_released: bool = False
+    last_intel_verified: bool = False
+    last_call_ended_at: str | None = None
+    seconds_since_last_call: int | None = None
 
 
 class StateDelta(BaseModel):
@@ -133,6 +156,11 @@ class UIEvent(BaseModel):
     contradiction_detail: str | None = None
     evaluation_failed: bool = False
     loss_fallout: str | None = None
+    relationship_stage: str = RelationshipStage.STRANGER.value
+    known_name: str | None = None
+    relationship_delta: float | None = None
+    relationship_stage_after: str | None = None
+    name_remembered_this_call: bool = False
 
 
 class StateVector(BaseModel):
@@ -172,6 +200,20 @@ class StateVector(BaseModel):
     session_intel_sentence: str
     session_story_id: str | None = None
     session_lead_id: str | None = None
+    relationship_stage: RelationshipStage = RelationshipStage.STRANGER
+    relationship_score_start: float = Field(default=0.20, ge=0.0, le=1.0)
+    known_name: str | None = None
+    session_given_name: str | None = None
+    asked_name_this_call: bool = False
+    should_ask_name: bool = False
+    last_name_used_turn: int | None = None
+    name_mismatch_detected: bool = False
+    name_mismatch_value: str | None = None
+    last_intel_repeat_requests: int = Field(default=0, ge=0)
+    callback_recency: Literal["none", "immediate", "recent", "same_day", "later"] = "none"
+    callback_probe_kind: str = "none"
+    follow_up_addressed: bool = False
+    interrupted_burst_occurred: bool = False
     intel_released: bool = False
     call_status: CallStatus = CallStatus.ACTIVE
 
@@ -196,6 +238,9 @@ class StateVector(BaseModel):
         event: Literal["STATE_UPDATE", "SESSION_ENDED"] = "STATE_UPDATE",
         *,
         loss_fallout: str | None = None,
+        relationship_delta: float | None = None,
+        relationship_stage_after: str | None = None,
+        name_remembered_this_call: bool = False,
     ) -> UIEvent:
         rounded_delta = (
             StateDelta(
@@ -218,6 +263,7 @@ class StateVector(BaseModel):
             if entry.kind is not MemoryKind.ASR_UNCLEAR
         ]
         visible_move = None if self.last_evaluation_failed else self.last_move
+        is_ended = event == "SESSION_ENDED"
         return UIEvent(
             event=event,
             chapter_id=self.chapter_id,
@@ -246,5 +292,14 @@ class StateVector(BaseModel):
             last_delta=rounded_delta,
             contradiction_detail=self.last_contradiction_detail,
             evaluation_failed=self.last_evaluation_failed,
-            loss_fallout=loss_fallout if event == "SESSION_ENDED" else None,
+            loss_fallout=loss_fallout if is_ended else None,
+            relationship_stage=self.relationship_stage.value,
+            known_name=self.known_name or self.session_given_name,
+            relationship_delta=(
+                round(relationship_delta, 4)
+                if is_ended and relationship_delta is not None
+                else None
+            ),
+            relationship_stage_after=relationship_stage_after if is_ended else None,
+            name_remembered_this_call=name_remembered_this_call if is_ended else False,
         )

@@ -99,4 +99,27 @@ describe("PostLossDebrief", () => {
       screen.getByText(/line two cleared the transfer while you stalled/i),
     ).toBeInTheDocument();
   });
+
+  it("renders relationship trust delta badge when present", () => {
+    render(
+      <PostLossDebrief
+        state={makeLossState({
+          relationship_stage: "FAMILIAR",
+          relationship_stage_after: "SUSPECT",
+          relationship_delta: -0.12,
+        })}
+        difficulty="MEDIUM"
+        winThreshold={0.85}
+        npcCodename="Handler"
+        rivalLabel="line two"
+        tactics={{}}
+        busy={false}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Trust: Known Contact → Flagged \(-12%\)/i),
+    ).toBeInTheDocument();
+  });
 });

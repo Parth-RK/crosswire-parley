@@ -19,6 +19,20 @@ interface PostLossDebriefProps {
   onRetry: (tier: Difficulty) => void;
 }
 
+const STAGE_LABELS: Record<string, string> = {
+  BURNED: "Burned Line",
+  SUSPECT: "Flagged",
+  STRANGER: "Unknown Caller",
+  FAMILIAR: "Known Contact",
+  TRUSTED: "Trusted Buyer",
+  INNER_CIRCLE: "Regular",
+};
+
+function formatTrustDelta(delta: number): string {
+  const pct = Math.round(delta * 100);
+  return `${pct >= 0 ? "+" : ""}${pct}%`;
+}
+
 function getCoaching(
   state: BrokerState,
   npcCodename: string,
@@ -99,6 +113,31 @@ export function PostLossDebrief({
             {state.caller_archetype && state.caller_archetype !== "unknown" && (
               <span className="border border-gold/40 bg-gold/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-gold">
                 Profile: {titleCase(state.caller_archetype)}
+              </span>
+            )}
+            {typeof state.relationship_delta === "number" && (
+              <span
+                className={`border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] ${
+                  state.relationship_delta >= 0
+                    ? "border-crt/40 bg-crt/10 text-crt"
+                    : "border-alert/40 bg-alert/10 text-alert"
+                }`}
+              >
+                Trust:{" "}
+                {STAGE_LABELS[state.relationship_stage ?? "STRANGER"] ??
+                  titleCase(state.relationship_stage ?? "STRANGER")}{" "}
+                →{" "}
+                {STAGE_LABELS[
+                  state.relationship_stage_after ??
+                    state.relationship_stage ??
+                    "STRANGER"
+                ] ??
+                  titleCase(
+                    state.relationship_stage_after ??
+                      state.relationship_stage ??
+                      "STRANGER",
+                  )}{" "}
+                ({formatTrustDelta(state.relationship_delta)})
               </span>
             )}
           </div>

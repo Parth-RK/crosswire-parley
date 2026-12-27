@@ -22,6 +22,7 @@ from app.infrastructure.persistence.sqlite.repositories import (
     SQLiteFinOpsRepo,
     SQLiteFlagRepo,
     SQLiteMemoryRepo,
+    SQLiteRelationshipRepo,
     SQLiteSessionRepo,
 )
 from app.infrastructure.telemetry.latency import LatencyTelemetry
@@ -41,6 +42,7 @@ class AppContainer:
     llm: LLMGateway
     finops_repo: SQLiteFinOpsRepo
     memory_repo: SQLiteMemoryRepo
+    relationship_repo: SQLiteRelationshipRepo
     session_repo: SQLiteSessionRepo
     flag_repo: SQLiteFlagRepo
     custom_story_repo: SQLiteCustomStoryRepo
@@ -48,6 +50,7 @@ class AppContainer:
     ui_hub: UIHub
     token_limiter: SlidingWindowRateLimiter
     story_limiter: SlidingWindowRateLimiter
+    rotate_limiter: SlidingWindowRateLimiter
     token_issuer: TwilioTokenIssuer
     ui_token_signer: UITokenSigner
     latency: LatencyTelemetry
@@ -76,8 +79,12 @@ class AppContainer:
             )
             finops_repo = SQLiteFinOpsRepo(db)
             memory_repo = SQLiteMemoryRepo(db)
+            relationship_repo = SQLiteRelationshipRepo(db)
             session_repo = SQLiteSessionRepo(
-                db, finops_repo=finops_repo, memory_repo=memory_repo
+                db,
+                finops_repo=finops_repo,
+                memory_repo=memory_repo,
+                relationship_repo=relationship_repo,
             )
             flag_repo = SQLiteFlagRepo(db)
             custom_story_repo = SQLiteCustomStoryRepo(db)
@@ -97,6 +104,7 @@ class AppContainer:
             story_limiter = SlidingWindowRateLimiter(
                 settings.story_rate_limit_per_hour, window_sec=3600.0
             )
+            rotate_limiter = SlidingWindowRateLimiter(10, window_sec=3600.0)
             token_issuer = TwilioTokenIssuer(
                 account_sid=settings.twilio_account_sid,
                 api_key_sid=settings.twilio_api_key_sid,
@@ -137,6 +145,7 @@ class AppContainer:
                 chapters=catalog,
                 session_repo=session_repo,
                 memory_repo=memory_repo,
+                relationship_repo=relationship_repo,
                 registry=registry,
                 ui_bus=hub,
                 barge_in=BargeInHandler(),
@@ -154,6 +163,7 @@ class AppContainer:
                 llm=gateway,
                 finops_repo=finops_repo,
                 memory_repo=memory_repo,
+                relationship_repo=relationship_repo,
                 session_repo=session_repo,
                 flag_repo=flag_repo,
                 custom_story_repo=custom_story_repo,
@@ -161,6 +171,7 @@ class AppContainer:
                 ui_hub=hub,
                 token_limiter=limiter,
                 story_limiter=story_limiter,
+                rotate_limiter=rotate_limiter,
                 token_issuer=token_issuer,
                 ui_token_signer=ui_token_signer,
                 latency=latency,

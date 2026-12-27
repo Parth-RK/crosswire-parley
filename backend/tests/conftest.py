@@ -271,8 +271,23 @@ class InMemoryMemoryRepo:
         difficulty: str | None = None,
         aliases: Iterable[str] = (),
         weaknesses: Iterable[str] = (),
+        last_call_sid: str | None = None,
+        last_story_id: str | None = None,
+        last_lead_id: str | None = None,
+        last_verdict_code: str | None = None,
+        clear_verdict: bool = False,
+        last_intel_released: bool | None = None,
+        last_intel_verified: bool | None = None,
+        last_call_ended_at: str | None = None,
+        increment_wins: bool = False,
     ) -> ReturningCallerContext:
         ctx = await self.get_caller_memory(caller_id, chapter_id)
+        next_verified = False if clear_verdict else (
+            ctx.last_intel_verified if last_intel_verified is None else last_intel_verified
+        )
+        next_verdict = None if clear_verdict else (
+            last_verdict_code if last_verdict_code is not None and next_verified else ctx.last_verdict_code
+        )
         updated = ctx.model_copy(
             update={
                 "last_outcome": outcome or ctx.last_outcome,
@@ -280,6 +295,16 @@ class InMemoryMemoryRepo:
                 "exposed_weaknesses": list(
                     dict.fromkeys([*ctx.exposed_weaknesses, *weaknesses])
                 ),
+                "wins": ctx.wins + (1 if increment_wins else 0),
+                "last_call_sid": last_call_sid or ctx.last_call_sid,
+                "last_story_id": last_story_id or ctx.last_story_id,
+                "last_lead_id": last_lead_id or ctx.last_lead_id,
+                "last_verdict_code": next_verdict,
+                "last_intel_released": (
+                    ctx.last_intel_released if last_intel_released is None else last_intel_released
+                ),
+                "last_intel_verified": next_verified,
+                "last_call_ended_at": last_call_ended_at or ctx.last_call_ended_at,
             }
         )
         self._rows[(caller_id, chapter_id)] = updated
@@ -299,6 +324,8 @@ class InMemorySessionRepo:
         client_type: str,
         difficulty: str,
         session_intel_sentence: str,
+        memory_scope_key: str | None = None,
+        record_attempt: bool = True,
     ) -> CallSessionRecord:
         record = CallSessionRecord(
             call_sid=call_sid,
@@ -332,9 +359,18 @@ class InMemorySessionRepo:
         if call_sid in self._sessions:
             self._sessions[call_sid].intel_released = released
 
-    async def mark_intel_verified(self, call_sid: str) -> None:
-        if call_sid in self._sessions:
-            self._sessions[call_sid].intel_verified = True
+    async def mark_intel_verified(
+        self,
+        call_sid: str,
+        *,
+        verdict_code: str | None = None,
+        award_bonus: bool = True,
+    ) -> bool:
+        rec = self._sessions.get(call_sid)
+        if rec is None or rec.intel_verified:
+            return False
+        rec.intel_verified = True
+        return True
 
     async def record_call_duration(self, call_sid: str, duration_sec: int) -> int:
         return 0

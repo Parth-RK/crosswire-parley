@@ -3,7 +3,7 @@
   "title": "The Broker",
   "subtitle": "Black-Market Information Fixer",
   "tagline": "Buy the surviving lead before line two buries it.",
-  "version": "1.3",
+  "version": "1.4",
   "npc_codename": "The Broker",
   "default_difficulty": "MEDIUM",
   "rival_label": "line two",
@@ -71,7 +71,16 @@
       "LOST_SOLD_TO_RIVAL": "Too slow on the last call—line two took it. Move faster this time.",
       "LOST_PATIENCE": "Back with real numbers this time, or wasting another burn SIM?",
       "WON": "Back for another file? Don't get cocky—the price went up."
-    }
+    },
+    "callback_hooks": {
+      "WON_VERIFIED_IMMEDIATE": "{known_name_prefix}Just off the line—did {verdict_short} hold up, or do you need another piece?",
+      "WON_UNVERIFIED_IMMEDIATE": "{known_name_prefix}Calling back already? I gave it once—did you log it yet, or are we starting a new file?",
+      "LOST_SUSPICION_IMMEDIATE": "{known_name_prefix}Bold calling back this fast after burning my line. One clean shot.",
+      "LOST_PATIENCE_IMMEDIATE": "{known_name_prefix}Quick breather. Got real numbers this time, or wasting my air again?",
+      "LOST_SOLD_TO_RIVAL_IMMEDIATE": "{known_name_prefix}Tight turnaround. You missed the last window—another piece just surfaced. Move faster."
+    },
+    "name_ask_hint": "Things feel steady—casually ask what name to put on their burner, without sounding soft.",
+    "repeat_intel_refusal_hint": "They want last call's unverified lead repeated. Refuse dryly—you only say it once—and steer back to this file."
   },
   "difficulties": {
     "EASY": {

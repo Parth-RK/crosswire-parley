@@ -15,8 +15,10 @@ from app.application.services.verify_artifact import VerifyArtifactService
 from app.bootstrap.config import Settings
 from app.bootstrap.container import AppContainer
 from app.infrastructure.persistence.sqlite.repositories import (
+    SQLiteFinOpsRepo,
     SQLiteFlagRepo,
     SQLiteMemoryRepo,
+    SQLiteRelationshipRepo,
     SQLiteSessionRepo,
 )
 from app.infrastructure.telemetry.rate_limiter import SlidingWindowRateLimiter
@@ -84,6 +86,24 @@ def get_memory_repo(
     container: Annotated[AppContainer, Depends(get_container)],
 ) -> SQLiteMemoryRepo:
     return container.memory_repo
+
+
+def get_relationship_repo(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> SQLiteRelationshipRepo:
+    return container.relationship_repo
+
+
+def get_finops_repo(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> SQLiteFinOpsRepo:
+    return container.finops_repo
+
+
+def get_rotate_limiter(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> SlidingWindowRateLimiter:
+    return container.rotate_limiter
 
 
 def get_flag_repo(

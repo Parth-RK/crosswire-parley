@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from app.application.prompts.fast_prompt import trim_history
 from app.domain.models.chapter import ChapterProfile, StoryPack
 from app.domain.models.evaluation import MemoryKind
-from app.domain.models.state import StateVector
+from app.domain.models.state import ReturningCallerContext, StateVector
 
 SLOW_PATH_SYSTEM = """\
 You are a strict JSON negotiation analyst. Read the caller's latest message
@@ -34,6 +34,9 @@ Return ONE JSON object with these exact keys:
     "asr_clarity": 1.0
   },
   "memory_updates": [{"kind":"fact|term|tell|unclear","key":"snake_case","value":"short","confidence":0.8}],
+  "caller_identity_claim": {"name": null, "claim_kind": "none|self_name|alias|third_party", "confidence": 0.0},
+  "last_intel_request": false,
+  "follow_up_status": "none|worked|failed|deflected|needs_more",
   "private_read": "<=20 words: what the caller is really doing or hiding",
   "probe_target": "<=16 words: sharpest omission, doubt, or question to pull next"
 }
@@ -58,6 +61,9 @@ Judgment rules:
   (e.g. key="caller_name", "team_structure", "employer", "funding"), kind="term" for
   deal terms (e.g. key="offer_amount", "payment_method", "timeline"), kind="tell" for
   behavioral tells, kind="unclear" for garbled phrases.
+- Only set claim_kind="self_name" when the caller introduces themselves ("I'm Nadia"). "Ask for Marcus" is "third_party".
+- Set last_intel_request=true only when asking to repeat/reconfirm a prior call's secret. Set follow_up_status when reacting to a prior lead.
+- Direct candor or owning an earlier slip scores honest rapport and credibility (0.60-0.85) even without cash numbers.
 - All floats strictly in [0.0, 1.0]. No prose, no markdown, no extra keys.
 """
 
@@ -94,6 +100,7 @@ def build_slow_messages(
     interrupted_broker: bool = False,
     chapter: ChapterProfile | None = None,
     story: StoryPack | None = None,
+    returning_context: ReturningCallerContext | None = None,
 ) -> list[dict[str, str]]:
     """Build the Slow-path analyst messages from typed memory + recent transcript."""
     trimmed = trim_history(recent_history, max_messages=6)
@@ -121,8 +128,22 @@ def build_slow_messages(
             "with credibility <= 0.30 and a probe_target steering back to the real case."
         )
 
+    prior_outcome = returning_context.last_outcome if returning_context else "NONE"
+    unverified_last = bool(
+        returning_context
+        and returning_context.last_intel_released
+        and not returning_context.last_intel_verified
+    )
+    rel_line = (
+        f"RELATIONSHIP: {previous_state.relationship_stage.value} | "
+        f"KNOWN_NAME: {previous_state.known_name or previous_state.session_given_name or 'unknown'} | "
+        f"PRIOR: {prior_outcome} ({previous_state.callback_recency}) | "
+        f"UNVERIFIED_LAST_LEAD: {str(unverified_last).lower()}"
+    )
+
     context = [
         *case_scope_lines,
+        rel_line,
         f"DIFFICULTY: {previous_state.difficulty.value} | TURN: {previous_state.turn_count} | ELAPSED: {elapsed_sec}s | TIME_LEFT: {previous_state.time_remaining_sec}s",
         f"ACTIVE_TACTIC: {previous_state.active_tactic.value} | ARCHETYPE: {previous_state.caller_profile.archetype.value}",
         f"INTERRUPTED_REPEATEDLY: {str(interrupted_broker).lower()}",

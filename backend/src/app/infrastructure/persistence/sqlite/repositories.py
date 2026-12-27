@@ -7,8 +7,20 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from app.application.ports.repositories import CallSessionRecord
-from app.domain.models.state import Difficulty, ReturningCallerContext
+from app.application.ports.repositories import (
+    CallerRelationshipRecord,
+    CallSessionRecord,
+)
+from app.domain.models.state import (
+    Difficulty,
+    RelationshipStage,
+    ReturningCallerContext,
+)
+from app.domain.services.identity import (
+    DECRYPT_VERIFIED_BONUS,
+    INITIAL_RELATIONSHIP_SCORE,
+    stage_for_score,
+)
 from app.infrastructure.persistence.sqlite.database import Database
 
 VALID_OUTCOMES = (
@@ -111,9 +123,237 @@ class SQLiteFinOpsRepo:
             )
             return int(row["daily_seconds_used"]) if row else int(seconds)
 
+    async def copy_daily_seconds(
+        self, from_caller_id: str, to_caller_id: str
+    ) -> int:
+        """Carry today's used quota to a rotated identity so burn-ID resets cannot bypass caps."""
+        today = utc_today()
+        async with self._db.transaction():
+            source_used = await self._ensure_today_tx(from_caller_id)
+            target_used = await self._ensure_today_tx(to_caller_id)
+            preserved = max(source_used, target_used)
+            await self._db.execute(
+                """
+                UPDATE caller_finops
+                   SET daily_seconds_used = ?,
+                       last_call_date = ?,
+                       updated_at = datetime('now')
+                 WHERE caller_id = ?
+                """,
+                (preserved, today, to_caller_id),
+            )
+            return preserved
+
+
+class SQLiteRelationshipRepo:
+    """Chapter-wide NPC relationship and identity memory repository."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    @staticmethod
+    def _row_to_record(row: Any) -> CallerRelationshipRecord:
+        raw_stage = str(row["relationship_stage"] or RelationshipStage.STRANGER.value)
+        try:
+            stage = RelationshipStage(raw_stage)
+        except ValueError:
+            stage = RelationshipStage.STRANGER
+        intel_verified = bool(row["last_intel_verified"])
+        return CallerRelationshipRecord(
+            caller_id=row["caller_id"],
+            chapter_id=row["chapter_id"],
+            known_name=row["known_name"] or None,
+            claimed_aliases=tuple(_load_json_list(row["claimed_aliases"])),
+            relationship_score=float(
+                INITIAL_RELATIONSHIP_SCORE
+                if row["relationship_score"] is None
+                else row["relationship_score"]
+            ),
+            relationship_stage=stage,
+            total_calls=int(row["total_calls"] or 0),
+            wins=int(row["wins"] or 0),
+            consecutive_suspicion_losses=int(row["consecutive_suspicion_losses"] or 0),
+            last_outcome=row["last_outcome"] or "NONE",
+            last_call_sid=row["last_call_sid"] or None,
+            last_story_id=row["last_story_id"] or None,
+            last_call_ended_at=row["last_call_ended_at"] or None,
+            last_verdict_code=(row["last_verdict_code"] or None) if intel_verified else None,
+            last_intel_verified=intel_verified,
+        )
+
+    async def _ensure_row_tx(self, caller_id: str, chapter_id: str) -> None:
+        await self._db.execute(
+            """
+            INSERT OR IGNORE INTO caller_relationships (caller_id, chapter_id)
+            VALUES (?, ?)
+            """,
+            (caller_id, chapter_id),
+        )
+
+    async def _get_tx(
+        self, caller_id: str, chapter_id: str
+    ) -> CallerRelationshipRecord:
+        await self._ensure_row_tx(caller_id, chapter_id)
+        row = await self._db.fetchone(
+            """
+            SELECT * FROM caller_relationships
+             WHERE caller_id = ? AND chapter_id = ?
+            """,
+            (caller_id, chapter_id),
+        )
+        assert row is not None
+        return self._row_to_record(row)
+
+    async def get_relationship(
+        self, caller_id: str, chapter_id: str
+    ) -> CallerRelationshipRecord:
+        async with self._db.transaction():
+            return await self._get_tx(caller_id, chapter_id)
+
+    async def _record_call_start_tx(
+        self, caller_id: str, chapter_id: str
+    ) -> CallerRelationshipRecord:
+        await self._ensure_row_tx(caller_id, chapter_id)
+        await self._db.execute(
+            """
+            UPDATE caller_relationships
+               SET total_calls = total_calls + 1,
+                   updated_at = datetime('now')
+             WHERE caller_id = ? AND chapter_id = ?
+            """,
+            (caller_id, chapter_id),
+        )
+        return await self._get_tx(caller_id, chapter_id)
+
+    async def record_call_start(
+        self, caller_id: str, chapter_id: str
+    ) -> CallerRelationshipRecord:
+        async with self._db.transaction():
+            return await self._record_call_start_tx(caller_id, chapter_id)
+
+    async def update_relationship(
+        self,
+        caller_id: str,
+        chapter_id: str,
+        *,
+        outcome: str | None = None,
+        known_name: str | None = None,
+        aliases: Iterable[str] = (),
+        score_delta: float = 0.0,
+        last_call_sid: str | None = None,
+        last_story_id: str | None = None,
+        last_call_ended_at: str | None = None,
+        clear_verdict: bool = False,
+        last_verdict_code: str | None = None,
+        last_intel_verified: bool | None = None,
+    ) -> CallerRelationshipRecord:
+        if outcome is not None and outcome not in VALID_OUTCOMES:
+            raise ValueError(f"invalid outcome: {outcome!r}")
+        async with self._db.transaction():
+            current = await self._get_tx(caller_id, chapter_id)
+            merged_aliases = _dedupe([*current.claimed_aliases, *aliases])
+            next_name = current.known_name or (known_name.strip() if known_name else None)
+            next_wins = current.wins + (1 if outcome == "WON" else 0)
+            if outcome == "LOST_SUSPICION":
+                next_streak = current.consecutive_suspicion_losses + 1
+            elif outcome in ("WON", "LOST_PATIENCE", "LOST_SOLD_TO_RIVAL"):
+                next_streak = 0
+            else:
+                next_streak = current.consecutive_suspicion_losses
+
+            next_score = max(0.0, min(1.0, round(current.relationship_score + score_delta, 4)))
+            next_stage = stage_for_score(next_score, next_streak)
+
+            if clear_verdict:
+                next_verdict: str | None = None
+                next_verified = False
+            else:
+                next_verified = (
+                    current.last_intel_verified
+                    if last_intel_verified is None
+                    else bool(last_intel_verified)
+                )
+                next_verdict = (
+                    last_verdict_code
+                    if last_verdict_code is not None and next_verified
+                    else (current.last_verdict_code if next_verified else None)
+                )
+
+            await self._db.execute(
+                """
+                UPDATE caller_relationships
+                   SET known_name = ?,
+                       claimed_aliases = ?,
+                       relationship_score = ?,
+                       relationship_stage = ?,
+                       wins = ?,
+                       consecutive_suspicion_losses = ?,
+                       last_outcome = ?,
+                       last_call_sid = COALESCE(?, last_call_sid),
+                       last_story_id = COALESCE(?, last_story_id),
+                       last_call_ended_at = COALESCE(?, last_call_ended_at),
+                       last_verdict_code = ?,
+                       last_intel_verified = ?,
+                       updated_at = datetime('now')
+                 WHERE caller_id = ? AND chapter_id = ?
+                """,
+                (
+                    next_name,
+                    json.dumps(merged_aliases),
+                    next_score,
+                    next_stage.value,
+                    next_wins,
+                    next_streak,
+                    outcome or current.last_outcome,
+                    last_call_sid,
+                    last_story_id,
+                    last_call_ended_at,
+                    next_verdict,
+                    1 if next_verified else 0,
+                    caller_id,
+                    chapter_id,
+                ),
+            )
+            return await self._get_tx(caller_id, chapter_id)
+
+    async def _apply_verified_bonus_tx(
+        self,
+        caller_id: str,
+        chapter_id: str,
+        call_sid: str,
+        *,
+        verdict_code: str | None = None,
+    ) -> None:
+        current = await self._get_tx(caller_id, chapter_id)
+        next_score = max(
+            0.0, min(1.0, round(current.relationship_score + DECRYPT_VERIFIED_BONUS, 4))
+        )
+        next_stage = stage_for_score(next_score, current.consecutive_suspicion_losses)
+        is_latest = current.last_call_sid == call_sid
+        await self._db.execute(
+            """
+            UPDATE caller_relationships
+               SET relationship_score = ?,
+                   relationship_stage = ?,
+                   last_intel_verified = CASE WHEN ? THEN 1 ELSE last_intel_verified END,
+                   last_verdict_code = CASE WHEN ? THEN ? ELSE last_verdict_code END,
+                   updated_at = datetime('now')
+             WHERE caller_id = ? AND chapter_id = ?
+            """,
+            (
+                next_score,
+                next_stage.value,
+                1 if is_latest else 0,
+                1 if is_latest else 0,
+                verdict_code or None,
+                caller_id,
+                chapter_id,
+            ),
+        )
+
 
 class SQLiteMemoryRepo:
-    """Chapter-isolated returning-caller memory repository."""
+    """Story-scoped returning-caller memory repository."""
 
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -139,6 +379,7 @@ class SQLiteMemoryRepo:
             (caller_id, chapter_id),
         )
         assert row is not None
+        intel_verified = bool(row["last_intel_verified"])
         return ReturningCallerContext(
             caller_id=row["caller_id"],
             chapter_id=row["chapter_id"],
@@ -147,6 +388,14 @@ class SQLiteMemoryRepo:
             claimed_aliases=_load_json_list(row["claimed_aliases"]),
             exposed_weaknesses=_load_json_list(row["exposed_weaknesses"]),
             total_attempts=int(row["total_attempts"] or 0),
+            wins=int(row["wins"] or 0),
+            last_call_sid=row["last_call_sid"] or None,
+            last_story_id=row["last_story_id"] or None,
+            last_lead_id=row["last_lead_id"] or None,
+            last_verdict_code=(row["last_verdict_code"] or None) if intel_verified else None,
+            last_intel_released=bool(row["last_intel_released"]),
+            last_intel_verified=intel_verified,
+            last_call_ended_at=row["last_call_ended_at"] or None,
         )
 
     async def get_caller_memory(
@@ -188,6 +437,15 @@ class SQLiteMemoryRepo:
         difficulty: str | None = None,
         aliases: Iterable[str] = (),
         weaknesses: Iterable[str] = (),
+        last_call_sid: str | None = None,
+        last_story_id: str | None = None,
+        last_lead_id: str | None = None,
+        last_verdict_code: str | None = None,
+        clear_verdict: bool = False,
+        last_intel_released: bool | None = None,
+        last_intel_verified: bool | None = None,
+        last_call_ended_at: str | None = None,
+        increment_wins: bool = False,
     ) -> ReturningCallerContext:
         if outcome is not None and outcome not in VALID_OUTCOMES:
             raise ValueError(f"invalid outcome: {outcome!r}")
@@ -198,6 +456,26 @@ class SQLiteMemoryRepo:
             current = await self._get_caller_memory_tx(caller_id, chapter_id)
             merged_aliases = _dedupe([*current.claimed_aliases, *aliases])
             merged_weaknesses = _dedupe([*current.exposed_weaknesses, *weaknesses])
+            next_wins = current.wins + (1 if increment_wins else 0)
+            next_released = (
+                current.last_intel_released
+                if last_intel_released is None
+                else bool(last_intel_released)
+            )
+            if clear_verdict:
+                next_verified = False
+                next_verdict: str | None = None
+            else:
+                next_verified = (
+                    current.last_intel_verified
+                    if last_intel_verified is None
+                    else bool(last_intel_verified)
+                )
+                next_verdict = (
+                    last_verdict_code
+                    if last_verdict_code is not None and next_verified
+                    else (current.last_verdict_code if next_verified else None)
+                )
 
             await self._db.execute(
                 """
@@ -206,6 +484,14 @@ class SQLiteMemoryRepo:
                        last_difficulty = ?,
                        claimed_aliases = ?,
                        exposed_weaknesses = ?,
+                       wins = ?,
+                       last_call_sid = COALESCE(?, last_call_sid),
+                       last_story_id = COALESCE(?, last_story_id),
+                       last_lead_id = COALESCE(?, last_lead_id),
+                       last_verdict_code = ?,
+                       last_intel_released = ?,
+                       last_intel_verified = ?,
+                       last_call_ended_at = COALESCE(?, last_call_ended_at),
                        updated_at = datetime('now')
                  WHERE caller_id = ? AND chapter_id = ?
                 """,
@@ -214,6 +500,14 @@ class SQLiteMemoryRepo:
                     difficulty or current.last_difficulty.value,
                     json.dumps(merged_aliases),
                     json.dumps(merged_weaknesses),
+                    next_wins,
+                    last_call_sid,
+                    last_story_id,
+                    last_lead_id,
+                    next_verdict,
+                    1 if next_released else 0,
+                    1 if next_verified else 0,
+                    last_call_ended_at,
                     caller_id,
                     chapter_id,
                 ),
@@ -230,10 +524,12 @@ class SQLiteSessionRepo:
         *,
         finops_repo: SQLiteFinOpsRepo | None = None,
         memory_repo: SQLiteMemoryRepo | None = None,
+        relationship_repo: SQLiteRelationshipRepo | None = None,
     ) -> None:
         self._db = db
         self._finops = finops_repo or SQLiteFinOpsRepo(db)
         self._memory = memory_repo or SQLiteMemoryRepo(db)
+        self._relationships = relationship_repo or SQLiteRelationshipRepo(db)
 
     @staticmethod
     def _row_to_record(row: Any) -> CallSessionRecord:
@@ -262,6 +558,8 @@ class SQLiteSessionRepo:
         client_type: str,
         difficulty: str,
         session_intel_sentence: str,
+        memory_scope_key: str | None = None,
+        record_attempt: bool = True,
     ) -> CallSessionRecord:
         if client_type not in VALID_CLIENT_TYPES:
             raise ValueError(f"invalid client_type: {client_type!r}")
@@ -269,7 +567,11 @@ class SQLiteSessionRepo:
             raise ValueError(f"invalid difficulty: {difficulty!r}")
 
         async with self._db.transaction():
-            await self._memory._record_call_start_tx(caller_id, chapter_id, difficulty)
+            if record_attempt:
+                await self._memory._record_call_start_tx(
+                    caller_id, memory_scope_key or chapter_id, difficulty
+                )
+                await self._relationships._record_call_start_tx(caller_id, chapter_id)
             await self._db.execute(
                 """
                 INSERT INTO call_sessions (
@@ -339,12 +641,39 @@ class SQLiteSessionRepo:
                 (1 if released else 0, call_sid),
             )
 
-    async def mark_intel_verified(self, call_sid: str) -> None:
+    async def mark_intel_verified(
+        self,
+        call_sid: str,
+        *,
+        verdict_code: str | None = None,
+        award_bonus: bool = True,
+    ) -> bool:
         async with self._db.transaction():
-            await self._db.execute(
-                "UPDATE call_sessions SET intel_verified = 1 WHERE call_sid = ?",
+            cursor = await self._db.execute(
+                "UPDATE call_sessions SET intel_verified = 1 WHERE call_sid = ? AND intel_verified = 0",
                 (call_sid,),
             )
+            if cursor.rowcount != 1:
+                return False
+            session = await self._get_session_tx(call_sid)
+            if session is not None and award_bonus:
+                await self._relationships._apply_verified_bonus_tx(
+                    session.caller_id,
+                    session.chapter_id,
+                    call_sid,
+                    verdict_code=verdict_code,
+                )
+                await self._db.execute(
+                    """
+                    UPDATE caller_chapter_memory
+                       SET last_intel_verified = 1,
+                           last_verdict_code = ?,
+                           updated_at = datetime('now')
+                     WHERE caller_id = ? AND last_call_sid = ?
+                    """,
+                    (verdict_code or None, session.caller_id, call_sid),
+                )
+            return True
 
     async def record_call_duration(self, call_sid: str, duration_sec: int) -> int:
         if duration_sec < 0:

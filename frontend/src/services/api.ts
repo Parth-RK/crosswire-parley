@@ -1,6 +1,8 @@
 import type {
+  CallerMemoryResponse,
   ChaptersResponse,
   HealthResponse,
+  RotateIdentityResponse,
   SessionStatusResponse,
   StoryPackSummary,
   VerifyIntelResponse,
@@ -118,6 +120,55 @@ export async function verifyIntelArtifact(params: {
   }
 
   return payload as VerifyIntelResponse;
+}
+
+export async function fetchCallerMemory(
+  callerId: string,
+  chapterId: string,
+  storyId?: string | null,
+  signal?: AbortSignal,
+): Promise<CallerMemoryResponse> {
+  const params = new URLSearchParams({
+    caller_id: callerId,
+    chapter_id: chapterId,
+  });
+  if (storyId) params.set("story_id", storyId);
+  const response = await fetch(`/api/caller-memory?${params.toString()}`, {
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Caller memory failed (${response.status})`);
+  }
+  return (await response.json()) as CallerMemoryResponse;
+}
+
+export async function rotateCallerIdentity(params: {
+  previousCallerId: string;
+  chapterId: string;
+  signal?: AbortSignal;
+}): Promise<RotateIdentityResponse> {
+  const response = await fetch("/api/caller-identity/rotate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      previous_caller_id: params.previousCallerId,
+      chapter_id: params.chapterId,
+    }),
+    signal: params.signal,
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | RotateIdentityResponse
+    | { detail?: string }
+    | null;
+  if (!response.ok) {
+    const detail =
+      payload && typeof payload === "object" && "detail" in payload
+        ? String(payload.detail)
+        : `Identity rotation failed (${response.status})`;
+    throw new Error(detail);
+  }
+  return payload as RotateIdentityResponse;
 }
 
 export async function generateCustomStory(params: {

@@ -23,6 +23,18 @@ function readOrCreateCallerId(): string {
 export function useCallerId() {
   const [callerId, setCallerId] = useState<string>(readOrCreateCallerId);
 
+  const applyCallerId = useCallback((nextId: string) => {
+    const cleaned = nextId.trim();
+    if (!cleaned) return "";
+    try {
+      window.localStorage.setItem(STORAGE_KEY, cleaned);
+    } catch {
+      // Ignore storage errors in private browsing modes.
+    }
+    setCallerId(cleaned);
+    return cleaned;
+  }, []);
+
   const rotateCallerId = useCallback(() => {
     try {
       window.localStorage.removeItem(STORAGE_KEY);
@@ -34,5 +46,5 @@ export function useCallerId() {
     return next;
   }, []);
 
-  return { callerId, rotateCallerId };
+  return { callerId, applyCallerId, rotateCallerId };
 }

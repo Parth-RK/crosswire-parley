@@ -149,4 +149,24 @@ describe("DossierModal", () => {
       screen.getByText(/only shows where the money landed/i),
     ).toBeInTheDocument();
   });
+
+  it("renders relationship trust delta and logged name badges", () => {
+    render(
+      <DossierModal
+        result={makeResult("MEDIUM", "HARD")}
+        tactics={{}}
+        relationshipDelta={0.13}
+        relationshipStageBefore="STRANGER"
+        relationshipStageAfter="FAMILIAR"
+        knownName="Nadia"
+        nameRemembered={true}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Trust: Unknown Caller → Known Contact \(\+13%\)/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Name Logged: Nadia/i)).toBeInTheDocument();
+  });
 });

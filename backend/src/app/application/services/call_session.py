@@ -64,6 +64,9 @@ class CallSession:
         self.idle_warned = False
         self.cleaned = False
         self.persisted = False
+        self.relationship_delta: float | None = None
+        self.relationship_stage_after: str | None = None
+        self.name_remembered_this_call = False
 
         self.interrupt_times: deque[float] = deque()
         loop = asyncio.get_running_loop()

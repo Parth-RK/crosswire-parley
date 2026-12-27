@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -85,6 +86,14 @@ class SituationalSignals(BaseModel):
     asr_clarity: float = Field(default=1.0, ge=0.0, le=1.0)
 
 
+class CallerIdentityClaim(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str | None = Field(default=None, max_length=32)
+    claim_kind: Literal["none", "self_name", "alias", "third_party"] = "none"
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
 class EvaluatorOutput(BaseModel):
     """Structured JSON analysis returned by the Slow path evaluator."""
 
@@ -100,6 +109,9 @@ class EvaluatorOutput(BaseModel):
     memory_updates: list[MemoryUpdate] = Field(default_factory=list, max_length=5)
     private_read: str = Field(default="", max_length=160)
     probe_target: str = Field(default="", max_length=120)
+    caller_identity_claim: CallerIdentityClaim = Field(default_factory=CallerIdentityClaim)
+    last_intel_request: bool = False
+    follow_up_status: Literal["none", "worked", "failed", "deflected", "needs_more"] = "none"
     evaluation_failed: bool = False
 
     @field_validator("conflict_fact_key", "conflict_detail")

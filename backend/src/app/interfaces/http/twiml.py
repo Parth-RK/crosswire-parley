@@ -14,8 +14,10 @@ from app.application.services.story_resolver import StoryResolver
 from app.bootstrap.config import Settings
 from app.domain.models.chapter import ChapterProfile
 from app.domain.models.state import ClientType, Difficulty
+from app.domain.services.identity import recency_bucket
 from app.infrastructure.persistence.sqlite.repositories import (
     SQLiteMemoryRepo,
+    SQLiteRelationshipRepo,
     SQLiteSessionRepo,
 )
 from app.infrastructure.twilio.twiml_builder import (
@@ -27,6 +29,7 @@ from app.interfaces.http.dependencies import (
     get_finops_guard,
     get_memory_repo,
     get_registry,
+    get_relationship_repo,
     get_session_repo,
     get_settings,
     get_story_resolver,
@@ -85,6 +88,9 @@ async def twiml(
     chapters: Annotated[ChapterCatalog, Depends(get_chapters)],
     guard: Annotated[FinOpsGuard, Depends(get_finops_guard)],
     memory_repo: Annotated[SQLiteMemoryRepo, Depends(get_memory_repo)],
+    relationship_repo: Annotated[
+        SQLiteRelationshipRepo, Depends(get_relationship_repo)
+    ],
     story_resolver: Annotated[StoryResolver, Depends(get_story_resolver)],
 ) -> Response:
     """Return ConversationRelay TwiML or an in-character blocked hangup."""
@@ -110,11 +116,17 @@ async def twiml(
     story = await story_resolver.resolve(
         chapter, story_id=story_id, caller_id=caller_id
     )
+    is_custom = story is not None and story.source == "custom"
     memory_key = chapter.memory_scope_key(story)
+    rel = await relationship_repo.get_relationship(caller_id, chapter.chapter_id)
     memory = (
         await memory_repo.get_caller_memory(caller_id, memory_key)
-        if story is None or story.source != "custom"
+        if not is_custom
         else None
+    )
+    recency, _ = recency_bucket(
+        (memory.last_call_ended_at if memory is not None else None)
+        or rel.last_call_ended_at
     )
     diff_cfg = chapter.difficulty_config(difficulty)
     greeting = chapter.resolve_opening_line(
@@ -122,6 +134,14 @@ async def twiml(
         memory.last_outcome if memory is not None else None,
         memory.exposed_weaknesses if memory is not None else None,
         story=story,
+        known_name=rel.known_name,
+        recency=recency,
+        intel_verified=memory.last_intel_verified if memory is not None else False,
+        last_verdict_code=(
+            memory.last_verdict_code
+            if memory is not None and memory.last_intel_verified
+            else None
+        ),
     )
     voice = diff_cfg.voice_id or settings.voice_ids[difficulty.value]
 
@@ -146,6 +166,9 @@ async def voice(
     chapters: Annotated[ChapterCatalog, Depends(get_chapters)],
     guard: Annotated[FinOpsGuard, Depends(get_finops_guard)],
     memory_repo: Annotated[SQLiteMemoryRepo, Depends(get_memory_repo)],
+    relationship_repo: Annotated[
+        SQLiteRelationshipRepo, Depends(get_relationship_repo)
+    ],
     story_resolver: Annotated[StoryResolver, Depends(get_story_resolver)],
 ) -> Response:
     """Compatibility alias for Twilio Voice URL configurations using /voice."""
@@ -155,6 +178,7 @@ async def voice(
         chapters=chapters,
         guard=guard,
         memory_repo=memory_repo,
+        relationship_repo=relationship_repo,
         story_resolver=story_resolver,
     )
 

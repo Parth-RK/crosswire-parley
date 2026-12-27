@@ -68,7 +68,6 @@ class VerifyArtifactService:
         )
         dossier: PsychologicalDossier | None = None
         if result.verified:
-            await self._session_repo.mark_intel_verified(session.call_sid)
             raw_story_id = session.final_state.get("session_story_id")
             story_id = raw_story_id if isinstance(raw_story_id, str) else None
             story = (
@@ -86,6 +85,12 @@ class VerifyArtifactService:
                 )
                 if chapter is not None
                 else None
+            )
+            is_custom = story is not None and story.source == "custom"
+            await self._session_repo.mark_intel_verified(
+                session.call_sid,
+                verdict_code=lead.verdict_code if lead is not None else None,
+                award_bonus=not is_custom,
             )
             dossier = build_dossier(
                 chapter_id=session.chapter_id,

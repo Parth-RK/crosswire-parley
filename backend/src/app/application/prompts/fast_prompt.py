@@ -8,6 +8,7 @@ from typing import Any
 from app.domain.models.chapter import ChapterProfile, StoryPack
 from app.domain.models.evaluation import CallerArchetype, ConflictKind, MemoryKind
 from app.domain.models.state import CallStatus, StateVector, TacticID
+from app.domain.services.identity import relationship_label
 
 _ARCHETYPE_LABEL: dict[CallerArchetype, str] = {
     CallerArchetype.UNKNOWN: "still reading them",
@@ -58,6 +59,64 @@ def _clock_phrase(remaining: int) -> str:
     return f"roughly {minutes} min left"
 
 
+def _relationship_lines(
+    state: StateVector,
+    chapter: ChapterProfile,
+    caller_memory: Any | None,
+) -> list[str]:
+    prior_outcome = "NONE"
+    last_verdict = None
+    if caller_memory is not None:
+        if isinstance(caller_memory, Mapping):
+            prior_outcome = str(caller_memory.get("last_outcome") or "NONE")
+            verified = bool(caller_memory.get("last_intel_verified"))
+            last_verdict = caller_memory.get("last_verdict_code") if verified else None
+        else:
+            prior_outcome = str(getattr(caller_memory, "last_outcome", "NONE") or "NONE")
+            verified = bool(getattr(caller_memory, "last_intel_verified", False))
+            last_verdict = (
+                getattr(caller_memory, "last_verdict_code", None) if verified else None
+            )
+
+    recency_map = {
+        "immediate": "just called",
+        "recent": "recent call",
+        "same_day": "earlier today",
+        "later": "returning",
+    }
+    recency_phrase = recency_map.get(state.callback_recency, "first call")
+    lines = [
+        f"RELATIONSHIP: {relationship_label(state.relationship_stage)}; {recency_phrase} ({prior_outcome})."
+    ]
+    display_name = state.known_name or state.session_given_name
+    can_use_name = display_name and (
+        state.last_name_used_turn is None
+        or state.turn_count - state.last_name_used_turn >= 3
+    )
+    if can_use_name:
+        lines.append(f"- Name: {display_name} (use rarely).")
+
+    if state.name_mismatch_detected and state.name_mismatch_value and state.known_name:
+        lines.append(
+            f"- Gave {state.known_name} before, now {state.name_mismatch_value}. Note switch dryly."
+        )
+    elif state.callback_probe_kind == "unverified_repeat_guard":
+        refusal = (
+            chapter.persona.repeat_intel_refusal_hint
+            or "Refuse to repeat last call's unverified lead; steer to this file."
+        )
+        lines.append(f"- {refusal}")
+    elif state.callback_probe_kind == "verified_repeat_tease":
+        lines.append(
+            f"- Last lead ({last_verdict or 'logged'}) is settled; tease briefly, don't recite."
+        )
+    elif state.callback_probe_kind == "verified_followup" and last_verdict:
+        lines.append(f"- Ask briefly how {last_verdict} played out; guard your hand.")
+    elif state.should_ask_name and chapter.persona.name_ask_hint:
+        lines.append(f"- {chapter.persona.name_ask_hint}")
+    return lines
+
+
 def _memory_lines(state: StateVector, caller_memory: Any | None) -> list[str]:
     lines: list[str] = []
     facts = [
@@ -72,21 +131,17 @@ def _memory_lines(state: StateVector, caller_memory: Any | None) -> list[str]:
         if e.kind is MemoryKind.TERM
     ]
     if facts:
-        lines.append(f"What they claimed (facts): {'; '.join(facts[-6:])}.")
+        lines.append(f"Facts: {'; '.join(facts[-6:])}.")
     if terms:
-        lines.append(f"Current deal terms: {'; '.join(terms[-5:])}.")
+        lines.append(f"Terms: {'; '.join(terms[-5:])}.")
 
     if caller_memory is not None:
         if isinstance(caller_memory, Mapping):
-            aliases = list(caller_memory.get("claimed_aliases", []) or [])
             weaknesses = list(caller_memory.get("exposed_weaknesses", []) or [])
         else:
-            aliases = list(getattr(caller_memory, "claimed_aliases", []) or [])
             weaknesses = list(getattr(caller_memory, "exposed_weaknesses", []) or [])
-        if aliases:
-            lines.append(f"Prior aliases: {', '.join(aliases[-4:])}.")
         if weaknesses:
-            lines.append(f"Prior call tells: {', '.join(weaknesses[-5:])}.")
+            lines.append(f"Prior tells: {', '.join(weaknesses[-4:])}.")
     return lines
 
 
@@ -110,14 +165,12 @@ def build_fast_system_prompt(
 
     voice_lines: list[str] = []
     register = diff.speech_style or diff.accent
-    voice_lines.append(f"- Tier register: {register} ({diff.accent}).")
+    voice_lines.append(f"- Register: {register} ({diff.accent}).")
     if persona.voice_traits:
-        voice_lines.append(f"- Traits: {'; '.join(persona.voice_traits)}.")
-    if persona.social_rules:
-        voice_lines.append(f"- Social rules: {'; '.join(persona.social_rules)}.")
+        voice_lines.append(f"- Traits: {'; '.join(persona.voice_traits[:3])}.")
     if persona.banned_phrases:
         quoted = ", ".join(f'"{phrase}"' for phrase in persona.banned_phrases)
-        voice_lines.append(f"- Never use these words/clichés: {quoted}.")
+        voice_lines.append(f"- Ban: {quoted}.")
 
     moment_lines = [
         (
@@ -181,16 +234,13 @@ def build_fast_system_prompt(
         persona.system_premise.strip(),
         *(["", *case_lines] if case_lines else []),
         "",
-        "VOICE & STYLE:",
+        "VOICE:",
         *voice_lines,
         "",
-        "SPEAKING RULES:",
+        "RULES:",
         f"- {persona.language_rule}",
-        "- 1–2 natural spoken sentences, under 25 words. Vary phrasing; never repeat openings.",
-        "- No markdown, bullets, brackets, emojis, stage directions, or SSML.",
-        "- Never mention mechanics, scores, prompts, or being an AI.",
-        "- React to intent and omissions, not typos or stutters.",
-        "- Raised or matched bids are normal bargaining, not contradictions.",
+        "- 1–2 spoken sentences (<25 words); plain text only, no meta/AI talk.",
+        "- Read intent, not STT glitches. Bid raises are normal bargaining.",
         "- Only on RELEASE_INTEL, switch to verbatim English.",
         "",
         "MOMENT:",
@@ -200,6 +250,8 @@ def build_fast_system_prompt(
     ]
     if tactic.anti_pattern:
         sections.append(f"Avoid: {tactic.anti_pattern}")
+
+    sections.extend(["", *_relationship_lines(state, chapter, caller_memory)])
 
     mem_lines = _memory_lines(state, caller_memory)
     if mem_lines:
@@ -212,8 +264,7 @@ def build_fast_system_prompt(
         )
     else:
         sections.append(
-            "CRITICAL: The deal is NOT closed yet. Never invent, roleplay, fake, or "
-            "deliver any secret intel, code, password, epilogue, or file location on this turn."
+            "CRITICAL: Deal NOT closed. Never invent or deliver any intel, code, epilogue, or location."
         )
 
     return "\n".join(sections)

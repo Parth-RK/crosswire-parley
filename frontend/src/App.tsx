@@ -17,6 +17,7 @@ import {
 import { AuctionTimer } from "./components/dialer/AuctionTimer";
 import { CallControls } from "./components/dialer/CallControls";
 import { DifficultySelector } from "./components/dialer/DifficultySelector";
+import { IdentityMemoryPanel } from "./components/dialer/IdentityMemoryPanel";
 import { HeaderBar } from "./components/layout/HeaderBar";
 import { DecryptTerminal } from "./components/payoff/DecryptTerminal";
 import { DossierModal } from "./components/payoff/DossierModal";
@@ -27,13 +28,19 @@ import { useCallerId } from "./hooks/useCallerId";
 import { useChapters } from "./hooks/useChapters";
 import { useHealth } from "./hooks/useHealth";
 import { useTwilioVoice } from "./hooks/useTwilioVoice";
-import { fetchSessionStatus, generateCustomStory } from "./services/api";
+import {
+  fetchCallerMemory,
+  fetchSessionStatus,
+  generateCustomStory,
+  rotateCallerIdentity,
+} from "./services/api";
 import {
   formatDuration,
   formatTimestamp,
   titleCase,
 } from "./services/format";
 import type {
+  CallerMemoryResponse,
   CallPhase,
   CallStatus,
   Difficulty,
@@ -115,7 +122,7 @@ function callStatusLabel(
 }
 
 export default function App() {
-  const { callerId, rotateCallerId } = useCallerId();
+  const { callerId, applyCallerId, rotateCallerId } = useCallerId();
   const {
     chapters,
     activeChapter,
@@ -139,6 +146,9 @@ export default function App() {
     useState<VerifyIntelResult | null>(null);
   const [sessionStatus, setSessionStatus] =
     useState<SessionStatusResponse | null>(null);
+  const [callerMemory, setCallerMemory] =
+    useState<CallerMemoryResponse | null>(null);
+  const [memoryRefreshTick, setMemoryRefreshTick] = useState(0);
 
   const voice = useTwilioVoice(callerId);
   const socket = useBrokerSocket(callerId, voice.uiToken);
@@ -381,8 +391,25 @@ export default function App() {
     [activeChapterId, busy, callerId, customSeed, generatingStory],
   );
 
-  const handleNewIdentity = useCallback(() => {
-    if (busy) return;
+  const handleNewIdentity = useCallback(async (): Promise<string | null> => {
+    if (busy) return null;
+    let nextId: string;
+    if (activeChapterId) {
+      try {
+        const res = await rotateCallerIdentity({
+          previousCallerId: callerId,
+          chapterId: activeChapterId,
+        });
+        nextId = applyCallerId(res.new_caller_id);
+      } catch (caught) {
+        if (caught instanceof Error && caught.message.includes("rate limit")) {
+          throw caught;
+        }
+        nextId = rotateCallerId();
+      }
+    } else {
+      nextId = rotateCallerId();
+    }
     setCallDifficulty(null);
     pendingDifficultyRef.current = null;
     setCustomStory(null);
@@ -390,8 +417,53 @@ export default function App() {
     setDossier(null);
     setLastVerifiedDossier(null);
     setSessionStatus(null);
-    rotateCallerId();
-  }, [busy, activeChapter?.default_story_id, presetStories, rotateCallerId]);
+    setCallerMemory(null);
+    setMemoryRefreshTick((n) => n + 1);
+    return nextId;
+  }, [
+    busy,
+    callerId,
+    activeChapterId,
+    activeChapter?.default_story_id,
+    presetStories,
+    applyCallerId,
+    rotateCallerId,
+  ]);
+
+  const activeStoryIdForMemory = activeStory?.story_id ?? null;
+
+  useEffect(() => {
+    if (!callerId || !activeChapterId) {
+      setCallerMemory(null);
+      return;
+    }
+    const controller = new AbortController();
+    fetchCallerMemory(
+      callerId,
+      activeChapterId,
+      activeStoryIdForMemory,
+      controller.signal,
+    )
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setCallerMemory(data);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setCallerMemory(null);
+        }
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [
+    callerId,
+    activeChapterId,
+    activeStoryIdForMemory,
+    activeState?.event,
+    memoryRefreshTick,
+  ]);
 
   const handleVerified = useCallback((result: VerifyIntelResult) => {
     setDossier(result);
@@ -399,6 +471,7 @@ export default function App() {
     setSessionStatus((prev) =>
       prev ? { ...prev, intel_verified: true } : prev,
     );
+    setMemoryRefreshTick((n) => n + 1);
   }, []);
 
   const handleEscalate = useCallback(
@@ -866,20 +939,14 @@ export default function App() {
                     </ol>
                   )}
 
-                  <div className="mt-3 flex items-center justify-between border-t border-noir-800 pt-3">
-                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-noir-600">
-                      caller memory persists in sqlite
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleNewIdentity}
-                      disabled={busy}
-                      className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-noir-500 transition hover:text-crt disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <RefreshCcw className="h-3 w-3" />
-                      new identity
-                    </button>
-                  </div>
+                  <IdentityMemoryPanel
+                    callerId={callerId}
+                    npcCodename={activeChapter.npc_codename}
+                    memory={callerMemory}
+                    isCustomStory={activeStory?.source === "custom"}
+                    busy={busy}
+                    onRotate={handleNewIdentity}
+                  />
                 </section>
               </div>
 
@@ -1071,6 +1138,11 @@ export default function App() {
       <DossierModal
         result={dossier}
         tactics={activeChapter?.tactics ?? {}}
+        relationshipDelta={activeState?.relationship_delta}
+        relationshipStageBefore={activeState?.relationship_stage}
+        relationshipStageAfter={activeState?.relationship_stage_after}
+        knownName={activeState?.known_name}
+        nameRemembered={activeState?.name_remembered_this_call}
         onClose={() => setDossier(null)}
         onEscalate={busy ? undefined : handleEscalate}
       />

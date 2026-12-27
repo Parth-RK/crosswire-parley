@@ -7,7 +7,28 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from app.domain.models.state import ReturningCallerContext
+from app.domain.models.state import RelationshipStage, ReturningCallerContext
+
+
+@dataclass(slots=True)
+class CallerRelationshipRecord:
+    """Chapter-wide NPC relationship and identity memory record."""
+
+    caller_id: str
+    chapter_id: str
+    known_name: str | None = None
+    claimed_aliases: tuple[str, ...] = ()
+    relationship_score: float = 0.20
+    relationship_stage: RelationshipStage = RelationshipStage.STRANGER
+    total_calls: int = 0
+    wins: int = 0
+    consecutive_suspicion_losses: int = 0
+    last_outcome: str = "NONE"
+    last_call_sid: str | None = None
+    last_story_id: str | None = None
+    last_call_ended_at: str | None = None
+    last_verdict_code: str | None = None
+    last_intel_verified: bool = False
 
 
 @dataclass(slots=True)
@@ -42,6 +63,37 @@ class FinOpsRepo(Protocol):
 
     async def add_daily_seconds(self, caller_id: str, seconds: int) -> int: ...
 
+    async def copy_daily_seconds(
+        self, from_caller_id: str, to_caller_id: str
+    ) -> int: ...
+
+
+class RelationshipRepo(Protocol):
+    async def get_relationship(
+        self, caller_id: str, chapter_id: str
+    ) -> CallerRelationshipRecord: ...
+
+    async def record_call_start(
+        self, caller_id: str, chapter_id: str
+    ) -> CallerRelationshipRecord: ...
+
+    async def update_relationship(
+        self,
+        caller_id: str,
+        chapter_id: str,
+        *,
+        outcome: str | None = None,
+        known_name: str | None = None,
+        aliases: Iterable[str] = (),
+        score_delta: float = 0.0,
+        last_call_sid: str | None = None,
+        last_story_id: str | None = None,
+        last_call_ended_at: str | None = None,
+        clear_verdict: bool = False,
+        last_verdict_code: str | None = None,
+        last_intel_verified: bool | None = None,
+    ) -> CallerRelationshipRecord: ...
+
 
 class MemoryRepo(Protocol):
     async def get_caller_memory(
@@ -61,6 +113,15 @@ class MemoryRepo(Protocol):
         difficulty: str | None = None,
         aliases: Iterable[str] = (),
         weaknesses: Iterable[str] = (),
+        last_call_sid: str | None = None,
+        last_story_id: str | None = None,
+        last_lead_id: str | None = None,
+        last_verdict_code: str | None = None,
+        clear_verdict: bool = False,
+        last_intel_released: bool | None = None,
+        last_intel_verified: bool | None = None,
+        last_call_ended_at: str | None = None,
+        increment_wins: bool = False,
     ) -> ReturningCallerContext: ...
 
 
@@ -74,6 +135,8 @@ class SessionRepo(Protocol):
         client_type: str,
         difficulty: str,
         session_intel_sentence: str,
+        memory_scope_key: str | None = None,
+        record_attempt: bool = True,
     ) -> CallSessionRecord: ...
 
     async def get_session(self, call_sid: str) -> CallSessionRecord | None: ...
@@ -86,7 +149,13 @@ class SessionRepo(Protocol):
         self, call_sid: str, released: bool = True
     ) -> None: ...
 
-    async def mark_intel_verified(self, call_sid: str) -> None: ...
+    async def mark_intel_verified(
+        self,
+        call_sid: str,
+        *,
+        verdict_code: str | None = None,
+        award_bonus: bool = True,
+    ) -> bool: ...
 
     async def record_call_duration(self, call_sid: str, duration_sec: int) -> int: ...
 

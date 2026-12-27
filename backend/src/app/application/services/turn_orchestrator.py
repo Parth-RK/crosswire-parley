@@ -5,13 +5,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from app.application.ports.chapters import ChapterCatalog
 from app.application.ports.llm import LLMGateway
-from app.application.ports.repositories import MemoryRepo, SessionRepo
+from app.application.ports.repositories import (
+    MemoryRepo,
+    RelationshipRepo,
+    SessionRepo,
+)
 from app.application.ports.transport import RelaySink, UIEventBus
 from app.application.prompts.eval_prompt import build_slow_messages
 from app.application.prompts.fast_prompt import (
@@ -34,8 +40,14 @@ from app.domain.models.state import (
     CallStatus,
     ClientType,
     Difficulty,
+    RelationshipStage,
+    ReturningCallerContext,
     StateVector,
     TacticID,
+)
+from app.domain.services.identity import (
+    compute_relationship_delta,
+    recency_bucket,
 )
 from app.domain.services.psych_engine import (
     apply_turn,
@@ -72,6 +84,7 @@ class TurnOrchestrator:
         chapters: ChapterCatalog,
         session_repo: SessionRepo,
         memory_repo: MemoryRepo,
+        relationship_repo: RelationshipRepo | None = None,
         registry: SessionRegistry,
         ui_bus: UIEventBus,
         barge_in: BargeInHandler | None = None,
@@ -86,6 +99,7 @@ class TurnOrchestrator:
         self.chapters = chapters
         self.session_repo = session_repo
         self.memory_repo = memory_repo
+        self.relationship_repo = relationship_repo
         self.registry = registry
         self.ui_bus = ui_bus
         self.barge_in = barge_in or BargeInHandler()
@@ -115,12 +129,51 @@ class TurnOrchestrator:
         story = await self.story_resolver.resolve(
             chapter, story_id=story_id, caller_id=caller_id
         )
+        is_custom = story is not None and story.source == "custom"
         memory_key = chapter.memory_scope_key(story)
-        memory = (
-            await self.memory_repo.get_caller_memory(caller_id, memory_key)
-            if story is None or story.source != "custom"
+        relationship = (
+            await self.relationship_repo.get_relationship(caller_id, chapter.chapter_id)
+            if self.relationship_repo is not None
             else None
         )
+        if is_custom:
+            memory = (
+                ReturningCallerContext(
+                    caller_id=caller_id,
+                    chapter_id=memory_key,
+                    known_name=relationship.known_name,
+                    relationship_score=relationship.relationship_score,
+                    relationship_stage=relationship.relationship_stage,
+                    total_calls=relationship.total_calls,
+                )
+                if relationship is not None
+                else None
+            )
+        else:
+            raw_memory = await self.memory_repo.get_caller_memory(caller_id, memory_key)
+            if relationship is not None:
+                _, elapsed_since = recency_bucket(
+                    raw_memory.last_call_ended_at or relationship.last_call_ended_at
+                )
+                memory = raw_memory.model_copy(
+                    update={
+                        "known_name": relationship.known_name,
+                        "relationship_score": relationship.relationship_score,
+                        "relationship_stage": relationship.relationship_stage,
+                        "total_calls": relationship.total_calls,
+                        "consecutive_suspicion_losses": relationship.consecutive_suspicion_losses,
+                        "seconds_since_last_call": elapsed_since,
+                        "last_call_ended_at": (
+                            raw_memory.last_call_ended_at
+                            or relationship.last_call_ended_at
+                        ),
+                    }
+                )
+            else:
+                _, elapsed_since = recency_bucket(raw_memory.last_call_ended_at)
+                memory = raw_memory.model_copy(
+                    update={"seconds_since_last_call": elapsed_since}
+                )
         existing = await self.session_repo.get_session(call_sid)
         if existing is None:
             lead = pick_lead(chapter, story=story)
@@ -137,6 +190,8 @@ class TurnOrchestrator:
                 client_type=client_type.value,
                 difficulty=difficulty.value,
                 session_intel_sentence=sentence,
+                memory_scope_key=memory_key,
+                record_attempt=not is_custom,
             )
         else:
             sentence = existing.session_intel_sentence
@@ -168,6 +223,10 @@ class TurnOrchestrator:
             memory.last_outcome if memory is not None else None,
             memory.exposed_weaknesses if memory is not None else None,
             story=story,
+            known_name=memory.known_name if memory is not None else None,
+            recency=state.callback_recency,
+            intel_verified=memory.last_intel_verified if memory is not None else False,
+            last_verdict_code=memory.last_verdict_code if memory is not None else None,
         )
 
         session = CallSession(
@@ -270,11 +329,14 @@ class TurnOrchestrator:
             story=session.story,
         )
 
+        was_asking_name = session.state.should_ask_name
         first_token_ms: int | None = None
+        stream_succeeded = False
         try:
             first_token_ms = await self._stream_messages(
                 session, sink, messages, turn_started
             )
+            stream_succeeded = not ctx.abort_stream.is_set() and not session.closing
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -291,6 +353,28 @@ class TurnOrchestrator:
                     text=fallback,
                     tactic=session.state.active_tactic.value,
                 )
+
+        if stream_succeeded:
+            updates: dict[str, Any] = {}
+            if was_asking_name:
+                updates["asked_name_this_call"] = True
+                updates["should_ask_name"] = False
+            idx = ctx.assistant_msg_index
+            assistant_text = (
+                session.conversation_history[idx]["content"]
+                if idx is not None and 0 <= idx < len(session.conversation_history)
+                else ""
+            )
+            active_name = session.state.known_name or session.state.session_given_name
+            if (
+                active_name
+                and assistant_text
+                and re.search(rf"\b{re.escape(active_name)}\b", assistant_text, re.IGNORECASE)
+            ):
+                updates["last_name_used_turn"] = session.state.turn_count
+            if updates:
+                async with session.state_lock:
+                    session.state = session.state.model_copy(update=updates)
 
         with contextlib.suppress(Exception):
             await eval_task
@@ -401,16 +485,23 @@ class TurnOrchestrator:
         previous_state: StateVector,
         eval_turn: int,
     ) -> None:
+        burst = session.interrupted_broker
         messages = build_slow_messages(
             previous_state=previous_state,
             caller_transcript=transcript,
             elapsed_sec=session.elapsed_sec,
             recent_history=session.conversation_history,
-            interrupted_broker=session.interrupted_broker,
+            interrupted_broker=burst,
             chapter=session.chapter,
             story=session.story,
+            returning_context=session.caller_memory,
         )
         session.interrupted_broker = False
+        if burst:
+            async with session.state_lock:
+                session.state = session.state.model_copy(
+                    update={"interrupted_burst_occurred": True}
+                )
         try:
             evaluation = await self.llm.evaluate_turn(messages)
         except Exception:
@@ -449,7 +540,12 @@ class TurnOrchestrator:
                     state.call_sid,
                 )
             else:
-                session.state = apply_turn(state, evaluation, session.chapter)
+                session.state = apply_turn(
+                    state,
+                    evaluation,
+                    session.chapter,
+                    returning_context=session.caller_memory,
+                )
             released = session.state.intel_released
 
         if not stale and evaluation.evaluation_failed:
@@ -601,6 +697,7 @@ class TurnOrchestrator:
             if state.call_status is not CallStatus.ACTIVE and (
                 session.story is None or session.story.source != "custom"
             ):
+                now_iso = datetime.now(UTC).isoformat()
                 weaknesses = [
                     f"{e.key}: {e.value}"
                     for e in state.memory_entries
@@ -608,19 +705,59 @@ class TurnOrchestrator:
                 ][-5:]
                 if state.last_contradiction_detail:
                     weaknesses.append(state.last_contradiction_detail)
+
+                aliases_to_record: list[str] = []
+                if state.name_mismatch_detected and state.name_mismatch_value:
+                    aliases_to_record.append(state.name_mismatch_value)
+
                 await self.memory_repo.update_caller_memory(
                     session.caller_id,
                     session.chapter.memory_scope_key(session.story),
                     outcome=state.call_status.value,
                     difficulty=state.difficulty.value,
-                    aliases=[
-                        e.value
-                        for e in state.memory_entries
-                        if e.kind is MemoryKind.FACT
-                        and e.key in ("caller_name", "alias", "name")
-                    ],
+                    aliases=aliases_to_record,
                     weaknesses=weaknesses,
+                    last_call_sid=session.call_sid,
+                    last_story_id=state.session_story_id,
+                    last_lead_id=state.session_lead_id,
+                    clear_verdict=True,
+                    last_intel_released=state.intel_released,
+                    last_call_ended_at=now_iso,
+                    increment_wins=(state.call_status is CallStatus.WON),
                 )
+
+                rel_delta = compute_relationship_delta(
+                    state,
+                    state.difficulty,
+                    custom_story=False,
+                    interrupted_burst=state.interrupted_burst_occurred,
+                )
+                session.relationship_delta = rel_delta
+                session.name_remembered_this_call = bool(
+                    state.session_given_name
+                    and not state.known_name
+                    and not state.name_mismatch_detected
+                )
+                if self.relationship_repo is not None:
+                    updated_rel = await self.relationship_repo.update_relationship(
+                        session.caller_id,
+                        session.chapter.chapter_id,
+                        outcome=state.call_status.value,
+                        known_name=(
+                            state.session_given_name
+                            if not state.name_mismatch_detected
+                            else None
+                        ),
+                        aliases=aliases_to_record,
+                        score_delta=rel_delta,
+                        last_call_sid=session.call_sid,
+                        last_story_id=state.session_story_id,
+                        last_call_ended_at=now_iso,
+                        clear_verdict=True,
+                    )
+                    session.relationship_stage_after = updated_rel.relationship_stage.value
+                else:
+                    session.relationship_stage_after = RelationshipStage.STRANGER.value
         except Exception:
             logger.exception("Failed to persist session %s", session.call_sid)
 
@@ -639,7 +776,11 @@ class TurnOrchestrator:
             else None
         )
         payload = session.state.to_ui_event(
-            resolved_event, loss_fallout=loss_fallout
+            resolved_event,
+            loss_fallout=loss_fallout,
+            relationship_delta=session.relationship_delta,
+            relationship_stage_after=session.relationship_stage_after,
+            name_remembered_this_call=session.name_remembered_this_call,
         ).model_dump(mode="json")
         await self.ui_bus.broadcast(session.caller_id, payload)
         session.last_ui_broadcast = asyncio.get_running_loop().time()

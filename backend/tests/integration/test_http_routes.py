@@ -555,3 +555,96 @@ async def test_custom_story_generation_isolation_and_epilogue(tmp_path) -> None:
             },
         )
         assert killed.status_code == 503
+
+
+async def test_caller_memory_isolation_and_identity_rotation(tmp_path) -> None:
+    settings = make_settings(tmp_path)
+    async with running_app(settings) as (app, client):
+        container = app.state.container
+        await container.finops_repo.add_daily_seconds("caller-orig", 180)
+        await container.relationship_repo.update_relationship(
+            "caller-orig",
+            "the_broker",
+            outcome="WON",
+            known_name="Nadia",
+            aliases=["Nadia", "Nad"],
+            score_delta=0.25,
+            last_call_sid="CA-REL-1",
+            last_story_id="meridian_clearing",
+            clear_verdict=True,
+        )
+        await container.memory_repo.update_caller_memory(
+            "caller-orig",
+            "the_broker",
+            outcome="WON",
+            last_call_sid="CA-REL-1",
+            last_story_id="meridian_clearing",
+            last_lead_id="pier_nine_ledger",
+            last_intel_released=True,
+            clear_verdict=True,
+            increment_wins=True,
+        )
+
+        # Unverified win must NOT leak verdict_code or lead_id or raw aliases.
+        resp = await client.get(
+            "/api/caller-memory",
+            params={
+                "caller_id": "caller-orig",
+                "chapter_id": "the_broker",
+                "story_id": "meridian_clearing",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["known_name"] == "Nadia"
+        assert body["alias_count"] == 2
+        assert "claimed_aliases" not in body
+        assert "last_lead_id" not in body
+        assert body["last_verdict_code"] is None
+        assert body["has_unverified_last_lead"] is True
+        assert body["relationship_stage"] == "FAMILIAR"
+
+        # Cross-caller isolation returns a clean stranger record.
+        other = await client.get(
+            "/api/caller-memory",
+            params={"caller_id": "caller-b", "chapter_id": "the_broker"},
+        )
+        assert other.status_code == 200
+        other_body = other.json()
+        assert other_body["known_name"] is None
+        assert other_body["relationship_stage"] == "STRANGER"
+        assert other_body["total_calls"] == 0
+
+        # Rotating identity preserves today's FinOps quota and archives old memory.
+        rotated = await client.post(
+            "/api/caller-identity/rotate",
+            json={"previous_caller_id": "caller-orig", "chapter_id": "the_broker"},
+        )
+        assert rotated.status_code == 200
+        rot_body = rotated.json()
+        assert rot_body["finops_preserved"] is True
+        new_id = rot_body["new_caller_id"]
+        assert new_id.startswith("browser-") and new_id != "caller-orig"
+        assert await container.finops_repo.get_daily_seconds_used(new_id) == 180
+
+        orig_rel = await container.relationship_repo.get_relationship(
+            "caller-orig", "the_broker"
+        )
+        assert orig_rel.known_name == "Nadia"
+        new_rel = await container.relationship_repo.get_relationship(
+            new_id, "the_broker"
+        )
+        assert new_rel.known_name is None
+
+        # Verify rate limit (10/hr) triggers 429 on 11th call.
+        for _ in range(9):
+            ok = await client.post(
+                "/api/caller-identity/rotate",
+                json={"previous_caller_id": "caller-orig", "chapter_id": "the_broker"},
+            )
+            assert ok.status_code == 200
+        limited = await client.post(
+            "/api/caller-identity/rotate",
+            json={"previous_caller_id": "caller-orig", "chapter_id": "the_broker"},
+        )
+        assert limited.status_code == 429

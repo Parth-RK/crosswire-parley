@@ -22,10 +22,18 @@ from app.domain.models.state import (
     CallStatus,
     Difficulty,
     MemoryEntry,
+    RelationshipStage,
     ReturningCallerContext,
     StateDelta,
     StateVector,
     TacticID,
+)
+from app.domain.services.identity import (
+    RecencyBucket,
+    names_match,
+    recency_bucket,
+    relationship_stat_offsets,
+    sanitize_caller_name,
 )
 
 ACTIVE_TACTICS: tuple[TacticID, ...] = (
@@ -567,6 +575,40 @@ def new_state(
         outcome = returning_context.last_outcome
 
     suspicion = config.suspicion
+    patience = config.patience
+    compliance = config.compliance
+    stage = RelationshipStage.STRANGER
+    score_start = 0.20
+    known_name: str | None = None
+    recency: RecencyBucket = "none"
+    probe_kind = "none"
+
+    if returning_context is not None:
+        stage = returning_context.relationship_stage
+        score_start = returning_context.relationship_score
+        known_name = returning_context.known_name
+        d_comp, d_susp, d_pat = relationship_stat_offsets(stage)
+        compliance = clamp01(compliance + d_comp)
+        suspicion = clamp01(suspicion + d_susp)
+        patience = clamp01(patience + d_pat)
+        if returning_context.last_call_ended_at:
+            recency, _ = recency_bucket(returning_context.last_call_ended_at)
+        if (
+            returning_context.last_outcome == CallStatus.WON.value
+            and returning_context.last_intel_verified
+            and recency in ("immediate", "recent")
+        ):
+            probe_kind = "verified_followup"
+        elif (
+            returning_context.last_outcome in (
+                CallStatus.LOST_SUSPICION.value,
+                CallStatus.LOST_PATIENCE.value,
+                CallStatus.LOST_SOLD_TO_RIVAL.value,
+            )
+            and recency == "immediate"
+        ):
+            probe_kind = "immediate_redial"
+
     if outcome in (CallStatus.LOST_SUSPICION.value, "HUNG_UP"):
         suspicion = clamp01(suspicion + 0.10)
 
@@ -579,9 +621,9 @@ def new_state(
         eval_seq=0,
         time_limit_sec=config.time_limit_sec,
         time_remaining_sec=config.time_limit_sec,
-        compliance=config.compliance,
+        compliance=compliance,
         suspicion=suspicion,
-        patience=config.patience,
+        patience=patience,
         leverage_exposed=0.0,
         active_tactic=TacticID.CALIBRATED_QUESTION,
         tactic_history=[],
@@ -592,6 +634,11 @@ def new_state(
         session_intel_sentence=session_intel_sentence,
         session_story_id=session_story_id,
         session_lead_id=session_lead_id,
+        relationship_stage=stage,
+        relationship_score_start=score_start,
+        known_name=known_name,
+        callback_recency=recency,
+        callback_probe_kind=probe_kind,
         intel_released=False,
         call_status=CallStatus.ACTIVE,
     )
@@ -611,8 +658,53 @@ def terminal_status(state: StateVector, chapter: ChapterProfile) -> CallStatus |
     return None
 
 
+def _should_ask_caller_name(
+    state: StateVector,
+    evaluation: EvaluatorOutput,
+    next_tactic: TacticID,
+    returning_context: ReturningCallerContext | None,
+) -> bool:
+    if state.known_name or state.session_given_name or state.asked_name_this_call:
+        return False
+    if next_tactic in (
+        *TERMINAL_TACTICS,
+        TacticID.COMMITMENT_TRAP,
+        TacticID.FRAME_CONTROL,
+        TacticID.ARTIFICIAL_URGENCY,
+    ):
+        return False
+    if state.suspicion >= 0.50 or state.patience <= 0.40:
+        return False
+    if evaluation.primary_move in (MoveType.HOSTILE_OR_INJECT, MoveType.BEG_OR_UNDERCUT):
+        return False
+    profile = state.caller_profile
+    if profile.archetype in (
+        CallerArchetype.ADVERSARIAL_INJECTOR,
+        CallerArchetype.AGGRESSIVE_BULLY,
+    ):
+        return False
+
+    total_calls = returning_context.total_calls if returning_context is not None else 0
+    if state.difficulty in (Difficulty.EASY, Difficulty.MEDIUM):
+        warm_turn = (
+            state.turn_count >= 2
+            and profile.ema_rapport >= 0.58
+            and profile.ema_credibility >= 0.55
+        )
+        returning_turn = total_calls >= 1 and state.turn_count >= 1
+        return warm_turn or returning_turn
+
+    return state.turn_count >= 3 and (
+        state.relationship_score_start >= 0.38 or profile.ema_rapport >= 0.65
+    )
+
+
 def apply_turn(
-    state: StateVector, evaluation: EvaluatorOutput, chapter: ChapterProfile
+    state: StateVector,
+    evaluation: EvaluatorOutput,
+    chapter: ChapterProfile,
+    *,
+    returning_context: ReturningCallerContext | None = None,
 ) -> StateVector:
     """Return a new StateVector after applying deterministic math for one turn."""
     config = chapter.difficulty_config(state.difficulty)
@@ -661,12 +753,66 @@ def apply_turn(
     )
     updated_profile = update_caller_profile(state.caller_profile, cleaned)
 
+    sig = cleaned.signals
+    identity_safe = sig.asr_clarity >= 0.55 and sig.injection_risk < 0.40
+    next_session_name = state.session_given_name
+    next_known_name = state.known_name
+    name_mismatch = state.name_mismatch_detected
+    name_mismatch_value = state.name_mismatch_value
+    extra_susp = 0.0
+    extra_pat = 0.0
+    next_probe_kind = state.callback_probe_kind
+    next_repeat_reqs = state.last_intel_repeat_requests
+    next_followup_addressed = state.follow_up_addressed
+
+    if identity_safe:
+        claim = cleaned.caller_identity_claim
+        if claim.claim_kind == "self_name" and claim.confidence >= 0.70:
+            sanitized = sanitize_caller_name(
+                claim.name,
+                banned_phrases=chapter.persona.banned_phrases,
+                npc_codename=chapter.npc_codename,
+            )
+            if sanitized:
+                existing_name = next_known_name or next_session_name
+                if not existing_name:
+                    next_session_name = sanitized
+                    reason_tags = [*reason_tags, f"Name given: {sanitized}"][:3]
+                elif names_match(existing_name, sanitized):
+                    if not next_session_name:
+                        next_session_name = existing_name
+                else:
+                    name_mismatch = True
+                    name_mismatch_value = sanitized
+                    extra_susp += 0.08 * config.suspicion_multiplier
+                    next_probe_kind = "name_swap"
+                    reason_tags = [*reason_tags, "Name changed from prior call"][:3]
+
+        if (
+            cleaned.follow_up_status in ("worked", "failed", "needs_more")
+            and state.callback_probe_kind == "verified_followup"
+        ):
+            next_followup_addressed = True
+
+        if (
+            cleaned.last_intel_request
+            and returning_context is not None
+            and returning_context.last_intel_released
+        ):
+            next_repeat_reqs += 1
+            if not returning_context.last_intel_verified:
+                next_probe_kind = "unverified_repeat_guard"
+                extra_pat -= 0.03 if next_repeat_reqs == 1 else 0.05
+                reason_tags = [*reason_tags, "Unverified lead repeat refused"][:3]
+            else:
+                next_probe_kind = "verified_repeat_tease"
+
     updated = state.model_copy(
         update={
             "eval_seq": state.eval_seq + 1,
             "compliance": clamp01(state.compliance + delta.compliance),
-            "suspicion": clamp01(state.suspicion + delta.suspicion),
-            "patience": clamp01(state.patience + delta.patience),
+            "suspicion": clamp01(state.suspicion + delta.suspicion + extra_susp),
+            "patience": clamp01(state.patience + delta.patience + extra_pat),
             "leverage_exposed": clamp01(state.leverage_exposed + delta.leverage_exposed),
             "caller_lies_detected": state.caller_lies_detected + (1 if is_hard_lie else 0),
             "last_contradiction_detail": persisted_contradiction,
@@ -674,7 +820,12 @@ def apply_turn(
             "last_conflict_detail": conflict_detail,
             "last_move": cleaned.primary_move.value,
             "last_tone": cleaned.caller_tone.value,
-            "last_delta": delta,
+            "last_delta": StateDelta(
+                compliance=delta.compliance,
+                suspicion=delta.suspicion + extra_susp,
+                patience=delta.patience + extra_pat,
+                leverage_exposed=delta.leverage_exposed,
+            ),
             "last_reason_tags": reason_tags,
             "last_private_read": cleaned.private_read,
             "last_probe_target": cleaned.probe_target,
@@ -683,6 +834,14 @@ def apply_turn(
             "memory_entries": merged_entries,
             "memory_flags": project_memory_flags(merged_entries),
             "caller_profile": updated_profile,
+            "known_name": next_known_name,
+            "session_given_name": next_session_name,
+            "name_mismatch_detected": name_mismatch,
+            "name_mismatch_value": name_mismatch_value,
+            "callback_probe_kind": next_probe_kind,
+            "last_intel_repeat_requests": next_repeat_reqs,
+            "follow_up_addressed": next_followup_addressed,
+            "should_ask_name": False,
         },
         deep=True,
     )
@@ -696,14 +855,19 @@ def apply_turn(
                 "active_tactic": tactic,
                 "intel_released": status is CallStatus.WON or updated.intel_released,
                 "tactic_history": [*updated.tactic_history, tactic],
+                "should_ask_name": False,
             }
         )
 
     next_tactic = select_tactic(updated, cleaned, chapter)
+    ask_name = _should_ask_caller_name(
+        updated, cleaned, next_tactic, returning_context
+    )
     return updated.model_copy(
         update={
             "active_tactic": next_tactic,
             "tactic_history": [*updated.tactic_history, next_tactic],
+            "should_ask_name": ask_name,
         }
     )
 
