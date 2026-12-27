@@ -30,6 +30,31 @@ class FakeWebSocket {
   }
 }
 
+const baseState = {
+  event: "STATE_UPDATE",
+  chapter_id: "chapter_alpha",
+  call_sid: "CA123",
+  turn_count: 1,
+  eval_seq: 0,
+  time_limit_sec: 240,
+  time_remaining_sec: 55,
+  compliance: 0.35,
+  suspicion: 0.25,
+  patience: 0.8,
+  leverage_exposed: 0.1,
+  active_tactic: "MIRRORING",
+  caller_lies_detected: 0,
+  memory_flags: [],
+  intel_released: false,
+  call_status: "ACTIVE",
+  last_intent: null,
+  last_move: null,
+  last_tone: null,
+  last_delta: null,
+  contradiction_detail: null,
+  evaluation_failed: false,
+};
+
 describe("useBrokerSocket", () => {
   beforeEach(() => {
     FakeWebSocket.instances = [];
@@ -72,16 +97,13 @@ describe("useBrokerSocket", () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
-  it("tracks timestamps and evaluating state across caller turn and STATE_UPDATE", () => {
+  it("tracks timestamps and clears isEvaluating only when eval_seq advances", () => {
     const { result } = renderHook(() => useBrokerSocket("caller-1", "tok-ok"));
     const ws = FakeWebSocket.instances[0];
 
     act(() => {
       ws.emitOpen();
-    });
-    expect(result.current.status).toBe("live");
-
-    act(() => {
+      ws.emitMessage(baseState);
       ws.emitMessage({
         event: "TRANSCRIPT",
         role: "caller",
@@ -93,41 +115,34 @@ describe("useBrokerSocket", () => {
     expect(result.current.transcript).toHaveLength(1);
     expect(typeof result.current.transcript[0].timestamp).toBe("number");
 
+    // Timer tick bumps turn_count/time_remaining_sec without advancing eval_seq.
     act(() => {
       ws.emitMessage({
-        event: "STATE_UPDATE",
-        chapter_id: "chapter_alpha",
-        call_sid: "CA123",
-        turn_count: 1,
-        time_limit_sec: 240,
-        time_remaining_sec: 230,
-        compliance: 0.35,
-        suspicion: 0.25,
-        patience: 0.8,
-        leverage_exposed: 0.1,
-        active_tactic: "MIRRORING",
-        caller_lies_detected: 0,
-        memory_flags: [],
-        intel_released: false,
-        call_status: "ACTIVE",
-        last_intent: "leverage",
-        last_tone: "calm",
-        last_delta: {
-          compliance: 0.15,
-          suspicion: -0.05,
-          patience: 0,
-          leverage_exposed: 0.1,
-        },
-        contradiction_detail: null,
+        ...baseState,
+        turn_count: 2,
+        eval_seq: 0,
+        time_remaining_sec: 54,
+        evaluation_failed: true,
+      });
+    });
+    expect(result.current.isEvaluating).toBe(true);
+
+    // Real evaluation completion increments eval_seq.
+    act(() => {
+      ws.emitMessage({
+        ...baseState,
+        turn_count: 2,
+        eval_seq: 1,
+        last_move: "OFFER_OR_CONCESSION",
+        last_tone: "CONFIDENT",
         evaluation_failed: false,
       });
     });
-
     expect(result.current.isEvaluating).toBe(false);
-    expect(result.current.state?.turn_count).toBe(1);
+    expect(result.current.state?.eval_seq).toBe(1);
   });
 
-  it("keeps isEvaluating true when fast NPC reply arrives before STATE_UPDATE and clears lastActivityAt on token drop", () => {
+  it("keeps isEvaluating true when fast NPC reply arrives before eval_seq and clears lastActivityAt on token drop", () => {
     const { result, rerender } = renderHook(
       ({ token }: { token: string | null }) =>
         useBrokerSocket("caller-1", token),
@@ -144,9 +159,9 @@ describe("useBrokerSocket", () => {
       });
     });
     expect(result.current.isEvaluating).toBe(true);
-    expect(result.current.lastActivityAt).not.toBeNull();
-
     const activityAfterCaller = result.current.lastActivityAt;
+    expect(activityAfterCaller).not.toBeNull();
+
     act(() => {
       vi.advanceTimersByTime(5_000);
       ws.emitMessage({
@@ -156,120 +171,11 @@ describe("useBrokerSocket", () => {
       });
     });
     expect(result.current.isEvaluating).toBe(true);
-    // NPC reply (including idle warnings) must not reset the caller idle clock.
     expect(result.current.lastActivityAt).toBe(activityAfterCaller);
 
     rerender({ token: null });
     expect(result.current.status).toBe("standby");
     expect(result.current.isEvaluating).toBe(false);
     expect(result.current.lastActivityAt).toBeNull();
-  });
-
-  it("ignores timer ticks with unchanged state and clears isEvaluating via timeout fallback on zero-delta turns", () => {
-    const baseState = {
-      event: "STATE_UPDATE",
-      chapter_id: "chapter_alpha",
-      call_sid: "CA123",
-      turn_count: 1,
-      time_limit_sec: 240,
-      time_remaining_sec: 55,
-      compliance: 0.35,
-      suspicion: 0.25,
-      patience: 0.8,
-      leverage_exposed: 0.1,
-      active_tactic: "MIRRORING",
-      caller_lies_detected: 0,
-      memory_flags: [],
-      intel_released: false,
-      call_status: "ACTIVE",
-      last_intent: "leverage",
-      last_tone: "calm",
-      last_delta: null,
-      contradiction_detail: null,
-      evaluation_failed: false,
-    };
-
-    const { result } = renderHook(() => useBrokerSocket("caller-1", "tok-ok"));
-    const ws = FakeWebSocket.instances[0];
-
-    act(() => {
-      ws.emitOpen();
-      ws.emitMessage(baseState);
-      ws.emitMessage({
-        event: "TRANSCRIPT",
-        role: "caller",
-        text: "Still here.",
-      });
-    });
-    expect(result.current.isEvaluating).toBe(true);
-
-    // Timer tick carries bumped turn_count before the evaluator modifies meters.
-    act(() => {
-      ws.emitMessage({ ...baseState, turn_count: 2, time_remaining_sec: 54 });
-    });
-    expect(result.current.isEvaluating).toBe(true);
-
-    // Fallback clears Evaluating Turn if an evaluation genuinely changes no state fields.
-    act(() => {
-      vi.advanceTimersByTime(6_000);
-    });
-    expect(result.current.isEvaluating).toBe(false);
-  });
-
-  it("keeps isEvaluating true when a timer tick carries a stale evaluation_failed flag from the previous turn", () => {
-    const failedTurn1 = {
-      event: "STATE_UPDATE",
-      chapter_id: "chapter_alpha",
-      call_sid: "CA123",
-      turn_count: 1,
-      time_limit_sec: 240,
-      time_remaining_sec: 55,
-      compliance: 0.2,
-      suspicion: 0.3,
-      patience: 0.8,
-      leverage_exposed: 0,
-      active_tactic: "MIRRORING",
-      caller_lies_detected: 0,
-      memory_flags: [],
-      intel_released: false,
-      call_status: "ACTIVE",
-      last_intent: null,
-      last_tone: null,
-      last_delta: null,
-      contradiction_detail: null,
-      evaluation_failed: true,
-    };
-
-    const { result } = renderHook(() => useBrokerSocket("caller-1", "tok-ok"));
-    const ws = FakeWebSocket.instances[0];
-
-    act(() => {
-      ws.emitOpen();
-      ws.emitMessage(failedTurn1);
-      ws.emitMessage({
-        event: "TRANSCRIPT",
-        role: "caller",
-        text: "Next offer.",
-      });
-    });
-    expect(result.current.isEvaluating).toBe(true);
-
-    // Timer tick carries bumped turn_count=2 with stale evaluation_failed=true.
-    act(() => {
-      ws.emitMessage({ ...failedTurn1, turn_count: 2, time_remaining_sec: 54 });
-    });
-    expect(result.current.isEvaluating).toBe(true);
-
-    // Turn 2 succeeds with updated state -> clears immediately.
-    act(() => {
-      ws.emitMessage({
-        ...failedTurn1,
-        turn_count: 2,
-        compliance: 0.35,
-        last_intent: "leverage",
-        evaluation_failed: false,
-      });
-    });
-    expect(result.current.isEvaluating).toBe(false);
   });
 });

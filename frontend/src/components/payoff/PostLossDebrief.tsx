@@ -85,16 +85,36 @@ export function PostLossDebrief({
           <span>Post-Loss Debrief // {difficulty}</span>
         </div>
         <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-noir-300 tabular-nums">
-          {state.turn_count} turns · {state.caller_lies_detected} lies caught
+          {state.turn_count} turns · {state.caller_lies_detected} lies
+          {state.soft_tells ? ` · ${state.soft_tells} tells` : ""}
         </span>
       </header>
 
       <div className="space-y-4 px-4 py-4">
         <div>
-          <h3 className="font-display text-2xl tracking-[0.08em] text-white">
-            {heading}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-display text-2xl tracking-[0.08em] text-white">
+              {heading}
+            </h3>
+            {state.caller_archetype && state.caller_archetype !== "unknown" && (
+              <span className="border border-gold/40 bg-gold/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-gold">
+                Profile: {titleCase(state.caller_archetype)}
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-sm leading-relaxed text-noir-300">{advice}</p>
+          {state.reason_tags && state.reason_tags.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10px]">
+              {state.reason_tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="border border-noir-700 bg-noir-950/70 px-1.5 py-0.5 text-noir-300"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-2 font-mono text-[10px] uppercase tracking-[0.12em] sm:grid-cols-4">

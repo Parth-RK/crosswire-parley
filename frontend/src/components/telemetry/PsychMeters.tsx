@@ -155,18 +155,37 @@ export function PsychMeters({
         </div>
       )}
 
-      {!evalFailed && (state?.last_intent || state?.last_tone) && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-noir-700/80 bg-noir-950/50 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em]">
-          <span className="text-noir-500">last turn:</span>
-          {state.last_intent && (
-            <span className="border border-crt/35 bg-crt/10 px-1.5 py-0.5 text-crt">
-              intent {titleCase(state.last_intent)}
-            </span>
-          )}
-          {state.last_tone && (
-            <span className="border border-noir-600 bg-noir-800 px-1.5 py-0.5 text-noir-300">
-              tone {titleCase(state.last_tone)}
-            </span>
+      {!evalFailed && (state?.last_move || state?.last_intent || state?.last_tone) && (
+        <div className="space-y-1.5 border-b border-noir-700/80 bg-noir-950/50 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-noir-500">last turn:</span>
+            {(state.last_move ?? state.last_intent) && (
+              <span className="border border-crt/35 bg-crt/10 px-1.5 py-0.5 text-crt">
+                {titleCase((state.last_move ?? state.last_intent) as string)}
+              </span>
+            )}
+            {state.last_tone && (
+              <span className="border border-noir-600 bg-noir-800 px-1.5 py-0.5 text-noir-300">
+                tone {titleCase(state.last_tone)}
+              </span>
+            )}
+            {state.caller_archetype && state.caller_archetype !== "unknown" && (
+              <span className="border border-gold/40 bg-gold/10 px-1.5 py-0.5 text-gold">
+                {titleCase(state.caller_archetype)}
+              </span>
+            )}
+          </div>
+          {state.reason_tags && state.reason_tags.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 normal-case tracking-normal">
+              {state.reason_tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="border border-noir-700 bg-noir-900 px-1.5 py-0.5 text-[10px] text-noir-300"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
           )}
         </div>
       )}
@@ -180,7 +199,7 @@ export function PsychMeters({
           icon={Crosshair}
           barClass="bg-crt shadow-[0_0_12px_rgba(88,255,161,0.55)]"
           textClass="text-crt"
-          hint={`Cross ${winPercent}% to force RELEASE_INTEL.`}
+          hint={`Cross ${winPercent}% to unlock the intel.`}
           markerAt={winThreshold}
         />
         <Meter
@@ -231,6 +250,7 @@ export function PsychMeters({
 
       <MemoryFlagsList
         flags={flags}
+        entries={state?.memory_entries}
         liesDetected={liesDetected}
         contradictionDetail={state?.contradiction_detail}
       />

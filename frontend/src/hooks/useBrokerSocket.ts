@@ -10,23 +10,6 @@ import type {
 const MAX_RECONNECT_DELAY_MS = 8_000;
 const MAX_TRANSCRIPT_ITEMS = 50;
 const WS_POLICY_VIOLATION = 1008;
-// shortcut: backend UIEvent lacks an eval_seq; cap Evaluating Turn fallback until eval_seq is added.
-const EVAL_INDICATOR_TIMEOUT_MS = 6_000;
-
-function stateEvalSignature(s: BrokerState): string {
-  return [
-    s.compliance.toFixed(4),
-    s.suspicion.toFixed(4),
-    s.patience.toFixed(4),
-    s.leverage_exposed.toFixed(4),
-    s.active_tactic,
-    s.last_intent ?? "",
-    s.last_tone ?? "",
-    s.caller_lies_detected,
-    s.memory_flags.length,
-    s.call_status,
-  ].join("|");
-}
 
 export interface BrokerSocket {
   state: BrokerState | null;
@@ -68,30 +51,17 @@ export function useBrokerSocket(
   const closedByUsRef = useRef(false);
   const lastCallSidRef = useRef<string | null>(null);
   const entryCounterRef = useRef(0);
-  const latestTurnRef = useRef(0);
-  const latestStateSigRef = useRef("");
-  const latestEvalFailedRef = useRef(false);
-  const evalBaselineTurnRef = useRef<number | null>(null);
-  const evalBaselineSigRef = useRef<string | null>(null);
-  const evalBaselineFailedRef = useRef(false);
-  const evalTimeoutRef = useRef<number | null>(null);
+  const latestEvalSeqRef = useRef(0);
+  const evalBaselineSeqRef = useRef<number | null>(null);
 
   const clearEvaluating = useCallback(() => {
-    evalBaselineTurnRef.current = null;
-    evalBaselineSigRef.current = null;
-    evalBaselineFailedRef.current = false;
-    if (evalTimeoutRef.current !== null) {
-      window.clearTimeout(evalTimeoutRef.current);
-      evalTimeoutRef.current = null;
-    }
+    evalBaselineSeqRef.current = null;
     setIsEvaluating(false);
   }, []);
 
   useEffect(() => {
     lastCallSidRef.current = null;
-    latestTurnRef.current = 0;
-    latestStateSigRef.current = "";
-    latestEvalFailedRef.current = false;
+    latestEvalSeqRef.current = 0;
     clearEvaluating();
     setState(null);
     setTranscript([]);
@@ -131,28 +101,17 @@ export function useBrokerSocket(
             lastCallSidRef.current !== payload.call_sid
           ) {
             setTranscript([]);
+            latestEvalSeqRef.current = 0;
             clearEvaluating();
             setLastActivityAt(null);
           }
           lastCallSidRef.current = payload.call_sid;
-          latestTurnRef.current = payload.turn_count;
-          const nextSig = stateEvalSignature(payload);
-          latestStateSigRef.current = nextSig;
-          latestEvalFailedRef.current = payload.evaluation_failed;
-          // Ignore timer ticks that carry the bumped turn_count or stale evaluation_failed before the slow evaluator finishes.
-          const evalChanged =
-            evalBaselineTurnRef.current !== null &&
-            payload.turn_count > evalBaselineTurnRef.current &&
-            nextSig !== evalBaselineSigRef.current;
-          const newlyFailed =
-            payload.evaluation_failed &&
-            !evalBaselineFailedRef.current &&
-            evalBaselineTurnRef.current !== null &&
-            payload.turn_count > evalBaselineTurnRef.current;
+          const seq = typeof payload.eval_seq === "number" ? payload.eval_seq : 0;
+          latestEvalSeqRef.current = seq;
           if (
             payload.event === "SESSION_ENDED" ||
-            newlyFailed ||
-            evalChanged
+            (evalBaselineSeqRef.current !== null &&
+              seq > evalBaselineSeqRef.current)
           ) {
             clearEvaluating();
           }
@@ -169,16 +128,7 @@ export function useBrokerSocket(
             timestamp: now,
           };
           if (role === "caller") {
-            evalBaselineTurnRef.current = latestTurnRef.current;
-            evalBaselineSigRef.current = latestStateSigRef.current;
-            evalBaselineFailedRef.current = latestEvalFailedRef.current;
-            if (evalTimeoutRef.current !== null) {
-              window.clearTimeout(evalTimeoutRef.current);
-            }
-            evalTimeoutRef.current = window.setTimeout(
-              clearEvaluating,
-              EVAL_INDICATOR_TIMEOUT_MS,
-            );
+            evalBaselineSeqRef.current = latestEvalSeqRef.current;
             setIsEvaluating(true);
             setLastActivityAt(now);
           } else if (role === "npc") {
@@ -239,10 +189,6 @@ export function useBrokerSocket(
       if (retryRef.current !== null) {
         window.clearTimeout(retryRef.current);
         retryRef.current = null;
-      }
-      if (evalTimeoutRef.current !== null) {
-        window.clearTimeout(evalTimeoutRef.current);
-        evalTimeoutRef.current = null;
       }
       const current = socketRef.current;
       socketRef.current = null;

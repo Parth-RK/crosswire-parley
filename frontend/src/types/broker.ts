@@ -34,28 +34,44 @@ export interface StateDelta {
   leverage_exposed: number;
 }
 
+export interface MemoryEntryView {
+  kind: "fact" | "term" | "tell" | "unclear";
+  key: string;
+  value: string;
+  supersedes?: string | null;
+}
+
 export interface BrokerState {
   event: BrokerEventName;
   chapter_id: string;
   call_sid: string;
   turn_count: number;
+  eval_seq?: number;
   time_limit_sec: number;
   time_remaining_sec: number;
   compliance: number;
   suspicion: number;
   patience: number;
   leverage_exposed: number;
-  active_tactic: string;
+  active_tactic: TacticID | string;
   caller_lies_detected: number;
+  soft_tells?: number;
   memory_flags: string[];
+  memory_entries?: MemoryEntryView[];
   intel_released: boolean;
   call_status: CallStatus;
   last_intent: string | null;
+  last_move?: string | null;
   last_tone: string | null;
+  conflict_kind?: string;
+  reason_tags?: string[];
+  caller_archetype?: string;
   last_delta: StateDelta | null;
   contradiction_detail: string | null;
   evaluation_failed: boolean;
 }
+
+type TacticID = string;
 
 export type SocketStatus =
   | "standby"
