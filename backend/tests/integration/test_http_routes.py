@@ -326,6 +326,39 @@ async def test_verify_intel_endpoint_roundtrip(dev_app) -> None:
     )
     assert missing.status_code == 404
 
+    # A newer non-released call locks out the previous win on both endpoints.
+    await app.state.container.session_repo.create_session(
+        call_sid="CA-NEWER-LOSS",
+        caller_id=caller_id,
+        chapter_id="the_broker",
+        client_type="browser_sdk",
+        difficulty="MEDIUM",
+        session_intel_sentence="The wire traces back to a shell company in Zurich.",
+    )
+    await app.state.container.session_repo.finalize_session(
+        "CA-NEWER-LOSS",
+        call_status="LOST_PATIENCE",
+        final_state={"compliance": 0.2},
+        duration_sec=30,
+        intel_released=False,
+    )
+    locked_status = await client.get(
+        "/api/session-status",
+        params={"caller_id": caller_id, "chapter_id": "the_broker"},
+    )
+    assert locked_status.status_code == 200
+    assert locked_status.json()["has_released_session"] is False
+
+    stale_verify = await client.post(
+        "/api/verify-intel",
+        json={
+            "caller_id": caller_id,
+            "chapter_id": "the_broker",
+            "submitted_text": "The red ledger is buried under Pier Nine at midnight.",
+        },
+    )
+    assert stale_verify.status_code == 404
+
 
 async def test_production_signature_gate(tmp_path) -> None:
     token = "test-auth-token"

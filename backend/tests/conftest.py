@@ -252,10 +252,12 @@ class InMemorySessionRepo:
             rec
             for rec in self._sessions.values()
             if rec.caller_id == caller_id
-            and rec.intel_released
             and (chapter_id is None or rec.chapter_id == chapter_id)
         ]
-        return matches[-1] if matches else None
+        if not matches:
+            return None
+        latest = matches[-1]
+        return latest if latest.intel_released else None
 
     async def set_intel_released(self, call_sid: str, released: bool = True) -> None:
         if call_sid in self._sessions:

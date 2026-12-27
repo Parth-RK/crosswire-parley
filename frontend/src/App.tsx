@@ -295,7 +295,8 @@ export default function App() {
     Boolean(sessionStatus?.has_released_session) &&
     sessionStatus?.chapter_id === activeChapterId &&
     Boolean(sessionStatus?.intel_released);
-  const unlocked = unlockedFromLive || unlockedFromHistory;
+  // Once a live or terminal call state is present, only that call controls unlock; history is reload fallback.
+  const unlocked = activeState ? unlockedFromLive : unlockedFromHistory;
 
   const handleStart = useCallback(async () => {
     if (!activeChapterId || !selectedDifficulty) return;
@@ -682,7 +683,7 @@ export default function App() {
 
             <div className="mt-4">
               <DecryptTerminal
-                key={`${callerId}:${activeChapterId}`}
+                key={`${callerId}:${activeChapterId}:${activeState?.call_sid ?? sessionStatus?.call_sid ?? "none"}`}
                 callerId={callerId}
                 chapterId={activeChapterId}
                 artifactLabel={activeChapter.artifact_label}
@@ -690,7 +691,9 @@ export default function App() {
                 npcCodename={activeChapter.npc_codename}
                 unlocked={unlocked}
                 alreadyVerified={
-                  unlockedFromHistory && Boolean(sessionStatus?.intel_verified)
+                  !activeState &&
+                  unlockedFromHistory &&
+                  Boolean(sessionStatus?.intel_verified)
                 }
                 onVerified={handleVerified}
               />

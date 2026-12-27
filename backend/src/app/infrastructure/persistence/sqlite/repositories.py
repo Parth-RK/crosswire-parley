@@ -303,12 +303,13 @@ class SQLiteSessionRepo:
     async def get_latest_released_session(
         self, caller_id: str, chapter_id: str | None = None
     ) -> CallSessionRecord | None:
+        # Only unlock if the caller's most recent session released intel; older wins expire once a new call starts.
         async with self._db.read():
             if chapter_id is not None:
                 row = await self._db.fetchone(
                     """
                     SELECT * FROM call_sessions
-                     WHERE caller_id = ? AND chapter_id = ? AND intel_released = 1
+                     WHERE caller_id = ? AND chapter_id = ?
                      ORDER BY created_at DESC, rowid DESC
                      LIMIT 1
                     """,
@@ -318,13 +319,16 @@ class SQLiteSessionRepo:
                 row = await self._db.fetchone(
                     """
                     SELECT * FROM call_sessions
-                     WHERE caller_id = ? AND intel_released = 1
+                     WHERE caller_id = ?
                      ORDER BY created_at DESC, rowid DESC
                      LIMIT 1
                     """,
                     (caller_id,),
                 )
-            return self._row_to_record(row) if row else None
+            if not row:
+                return None
+            record = self._row_to_record(row)
+            return record if record.intel_released else None
 
     async def set_intel_released(
         self, call_sid: str, released: bool = True
