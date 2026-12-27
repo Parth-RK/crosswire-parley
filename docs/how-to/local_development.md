@@ -45,7 +45,7 @@ npm install
 npm run dev
 ```
 
-Vite runs on `http://localhost:5173` and proxies `/token`, `/api`, `/twiml`, `/voice`, `/twilio`, `/health`, and `/ws` to `http://localhost:8000` (override with `BROKER_BACKEND_URL`).
+Vite runs on `http://localhost:5173` and proxies `/token`, `/api`, `/twiml`, `/health`, and `/ws` to `http://localhost:8000` (override with `BROKER_BACKEND_URL`).
 
 Run typecheck, Vitest component/hook tests, and production bundle:
 

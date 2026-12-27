@@ -1,6 +1,6 @@
 # Documentation Hub
 
-Documentation for **Crosswire Parley** (Chapter 1: *The Broker*, `v1.5`).
+Documentation for **Crosswire Parley**, a chapter-driven voice negotiation engine. The included reference chapter is **Chapter 1: *The Broker*** (`chapters/the_broker.json`, `v1.5`).
 
 ## Sections
 

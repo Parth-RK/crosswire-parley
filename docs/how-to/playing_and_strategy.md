@@ -1,6 +1,6 @@
 # Playing & Negotiation Strategy
 
-You are calling a fixer on a burn line with a rival buyer waiting on line two. Every turn is scored in Python on four psychological meters, a Value-of-Information (VOI) deal desk, and a persistent relationship record.
+You are calling an adversarial, stateful NPC rather than a helpful assistant. Every turn is scored in Python on four psychological meters, a Value-of-Information (VOI) deal desk, and a persistent relationship record. Examples below use **Chapter 1: *The Broker*** (`chapters/the_broker.json`, `v1.5`).
 
 ## 1. Ways to Connect
 
@@ -32,21 +32,21 @@ Terminal priority order when thresholds cross on the same turn: `time_remaining_
 
 ## 4. Deal Desk, Budget & Escrow Settlement
 
-Prices derive from **Expected Value of Sample Information (EVSI)** for the story's exposure (for example, `09 Meridian` models `$14M` exposure → `$400k` market clearing price; `14 Ghost Manifest` models `$6M` → `$180k`).
+Prices derive from **Expected Value of Sample Information (EVSI)** for each story's `exposure_usd` (`09 Meridian`: `$14M` → `$400k` market clearing price; `14 Ghost Manifest`: `$6M` → `$180k`). Custom plots map `stakes_tier` in Python (`LOCAL` `$500k` → `$14k`, `CORPORATE` `$5M` → `$140k`, `INSTITUTIONAL` `$12M` → `$330k`, `SOVEREIGN` `$25M` → `$700k`).
 
 - **Two-pillar win gate:** Both `[Trust]` (`compliance >= win_threshold`) and `[Escrow]` (`PAYMENT_VERIFIED`) must turn green. If trust clears first, the NPC holds at `FINAL_TEST` until you stage and verify escrow.
 - **Offer rules:**
   - Bids are tracked separately from fixed facts, so raising a bid (`$280k` → `$340k`) is normal bargaining, never a lie.
-  - Bids above your **Budget** cap are rejected and flagged with mild suspicion.
-  - Saying `"I already wired it"` or `"ask my assistant"` before staging escrow is blocked as cheap talk (`bluff_paid_count` increments and suspicion climbs).
-  - Garbled speech-to-text numbers (`"$20.20 20,000"`) hold your prior offer with no lie penalty.
-  - Spoken shorthand works (`"four twenty grand"`, `"0.42 million"`, `"char lakh"`, `"match"`, `"double"`, `"triple"`, `"split"`).
+  - Bids above your **Budget** cap are rejected and flagged with mild suspicion (`+0.06 * M_susp`).
+  - Claiming payment already arrived before staging escrow is blocked as cheap talk (`+0.08 * M_susp` first time, `+0.16 * M_susp` on repeat).
+  - Garbled speech-to-text numbers (`"$20.20 20,000"`) set `asr_ambiguous=true` and hold your prior offer with no lie penalty.
+  - Verified shorthand examples: `"420 k"` → `$420k`, `"0.42 m"` → `$420k`, `"4 lakh"` → `$5k` (`100,000 / 84` FX), `"double"` on `$240k` → `$480k`, `"triple"` on `$240k` → `$720k`, `"split"` `$240k/$480k` → `$360k`.
 - **Non-cash leverage discount (`0%–15%`):** Strong `LEVERAGE_PLAY` (`+4%`), credible `EMPATHY_OR_RAPPORT` (`+3%`), and answering callback follow-ups (`+3%`) lower the broker's effective floor. Lies, name swaps, and repeat payment bluffs remove `-5%`.
 - **Closing with escrow:**
   1. Once your offer clears the effective floor, status moves to `TERMS AGREED`.
   2. In the browser UI, click **Stage Escrow ($XXK)** (`POST /api/deal/stage-escrow`). The server returns a `UETR-XXXX` reference and a 4-digit PIN.
   3. Read the 4-digit PIN aloud or tap **`#PIN#`** on the DTMF keypad to flip `PAYMENT_VERIFIED` and trigger `RELEASE_INTEL`.
-  4. On `WON`, the **Psychological Dossier** grades your deal efficiency (`S` `<= 0.85M`, `A` `<= 0.98M`, `B` `<= 1.08M`, `C` `> 1.08M`).
+  4. On `WON`, the **Psychological Dossier** grades your deal efficiency against `market_clearing_price`: **`S` `<= 0.85×`**, **`A` `<= 0.98×`**, **`B` `<= 1.08×`**, **`C` `> 1.08×`**. On `09 Meridian` (`$400k` market price), that equals `S <= $340k`, `A <= $392k`, `B <= $432k`, `C > $432k`.
 
 ## 5. Persistent Relationship, Identity & Callbacks
 
@@ -77,5 +77,5 @@ Prices derive from **Expected Value of Sample Information (EVSI)** for the story
 - **Barge-in:** Interrupting cuts off the stream and logs only what actually played (`utteranceUntilInterrupt`). More than 2 interrupts in 30 seconds flags you for stricter scoring.
 - **Idle silence:** `15s` warns; `30s` hangs up as `LOST_PATIENCE`.
 - **Code-switching:** Speak any language during negotiation; `RELEASE_INTEL` always switches to verbatim English for decryption.
-- **DTMF keypad:** `*` asks exact seconds left; `#` checks line two; `0`–`9` drains patience (`-0.03`) unless inside a `#PIN#` sequence.
-- **Decrypt Terminal:** After `WON`, type the sentence you heard into `Decrypt Intel` (`POST /api/verify-intel`). Numbers spell out automatically (`"pier 9"` == `"pier nine"`) and matches pass at `>= 85.0%`.
+- **DTMF keypad:** `*` asks exact seconds left; `#` checks line two when idle; `0`–`9` drains patience (`-0.03`). While `settlement_status == "ESCROW_STAGED"`, tapping `#` starts a `#PIN#` buffer so single-digit taps verify your 4-digit release PIN instead of draining patience.
+- **Decrypt Terminal:** After `WON`, type the sentence you heard into `Decrypt Intel` (`POST /api/verify-intel`). Numbers spell out automatically (`"the red ledger is buried under pier 9 at midnite"` vs. `"The red ledger is buried under Pier Nine at midnight."` scores `97.1%` and passes the `>= 85.0%` threshold).

@@ -12,7 +12,7 @@
 | `/api/deal/stage-escrow` | `POST` | `Idempotency-Key` (8–64 chars) + HMAC `ui_token` + session ownership | `interfaces/http/deal.py` | Debits caller budget into an idempotent escrow hold under `state_lock`. Mints `UETR-XXXX` and 4-digit `escrow_pin` once earnest is met; masks PIN on `SHORTFALL`. |
 | `/api/session-status` | `GET` | Public (`caller_id`, `chapter_id`) | `interfaces/http/verify.py` | Reports whether the caller's latest session released/verified intel so `DecryptTerminal` survives page reloads and PSTN wins. |
 | `/api/verify-intel` | `POST` | Public | `interfaces/http/verify.py` | Fuzzy-matches submitted sentence via `rapidfuzz` (`>= 85%`), atomically marks verified (awarding `+0.03` trust bonus on non-custom stories), and returns `PsychologicalDossier` with epilogue and Deal Grade. |
-| `/token` | `GET` | IP limit (`TOKEN_RATE_LIMIT_PER_HOUR`, `10/hr`) | `interfaces/http/token.py` | Mints short-lived Twilio `AccessToken` + `VoiceGrant` plus signed `ui_token` for `/ws/ui` and `/api/deal/stage-escrow`. |
+| `/token` | `GET` | IP limit (`TOKEN_RATE_LIMIT_PER_HOUR`, `10/hr`) | `interfaces/http/token.py` | Mints short-lived (`1800s`) Twilio `AccessToken` + `VoiceGrant` plus HMAC `ui_token` (`1800s`) for `/ws/ui` and `/api/deal/stage-escrow`. |
 | `/twiml`, `/voice` | `POST` | `X-Twilio-Signature` (prod) + `FinOpsGuard` | `interfaces/http/twiml.py` | Renders `<ConversationRelay>` TwiML with story-aware `welcomeGreeting` (and callback hooks) or blocked `<Say><Hangup/></Response>`. |
 | `/twilio/call-status` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/twiml.py` | Records uncounted call duration delta and removes finished session from `SessionRegistry`. |
 | `/twilio/usage-trigger` | `POST` | `X-Twilio-Signature` (prod) | `interfaces/http/finops.py` | Logs soft alert above `USAGE_ALERT_USD` and flips persistent `kill_switch_active` above `USAGE_KILL_SWITCH_USD`. |
@@ -31,7 +31,7 @@
    - If the evaluator fails, `consecutive_eval_failures` increments, stale private reads are cleared, the authoritative `DEAL:` block stays active, and the 3rd consecutive failure emits `[ANALYST DEGRADED — SCORING PAUSED; CHECK EVAL_MODEL]`.
 3. **Escrow & Two-Pillar Win Gate:**
    - **Browser SDK:** Once offer clears the effective floor (`TERMS_AGREED`), the caller clicks **Stage Escrow** (`POST /api/deal/stage-escrow`), gets `UETR-XXXX` and a 4-digit PIN, then reads the PIN aloud or taps `#PIN#`.
-   - **US PSTN (no screen):** Once `TERMS_AGREED` and `compliance >= win_threshold - 0.10`, the orchestrator auto-arms voice escrow (`ESCROW_STAGED`) with a spoken PIN; caller confirms by voice or DTMF `#PIN#` (supports both single-frame `#4829#` and digit-by-digit frames).
+   - **US PSTN (no screen):** Once `TERMS_AGREED` and `compliance >= win_threshold - 0.10`, the orchestrator auto-arms voice escrow (`ESCROW_STAGED`) with a spoken PIN; caller confirms by voice or DTMF `#PIN#` (supports both single-frame and digit-by-digit frames while `ESCROW_STAGED`).
    - Reaching `compliance >= win_threshold` without verified payment holds at `FINAL_TEST` and never leaks the intel sentence.
 4. **Barge-In (`type: "interrupt"`):**
    `BargeInHandler.handle_interrupt()` sets `ctx.abort_stream`, cancels `ctx.active_llm_task`, rewrites the last assistant message to `"{spoken} [INTERRUPTED BY CALLER]"` (or removes it if nothing played), clears `ctx.assistant_msg_index`, and calls `session.record_interrupt()` (more than 2 interrupts in 30s flags `interrupted_broker=True`).

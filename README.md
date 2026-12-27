@@ -1,13 +1,19 @@
-# Crosswire Parley — Chapter 1: The Broker
+# Crosswire Parley
 
 A chapter-driven psychological-negotiation engine for real-time voice NPCs, built on **Twilio ConversationRelay**, **FastAPI**, **LiteLLM**, **SQLite WAL**, and **React/Vite** using Clean Architecture (Hexagonal / Ports & Adapters).
 
-New playable encounters (Chapter 2+) are validated JSON files in [`chapters/`](chapters/README.md).
+New playable encounters are validated JSON files in [`chapters/`](chapters/README.md).
+
+## Included Chapters
+
+| Chapter | File | Version | Preset Stories |
+| :--- | :--- | :---: | :--- |
+| **Chapter 1: The Broker** | [`chapters/the_broker.json`](chapters/the_broker.json) | `v1.5` | `09 Meridian` (24 leads, `$14M` exposure → `$400k` market price), `14 Ghost Manifest` (20 leads, `$6M` exposure → `$180k` market price) |
 
 ## What It Does
 
 - **Bounded perceive-then-speak loop:** A Slow JSON evaluator scores move quality, credibility, hesitation, evasion, ASR clarity, and factual conflicts (waiting up to `550ms`, or `1200ms` near terminal) before the Fast persona LLM speaks.
-- **Separate Chapter (*who*) and Story (*what*):** Switch between curated preset plots (`09 Meridian`, `14 Ghost Manifest`) or generate a 24h caller-scoped custom plot via `POST /api/custom-story`.
+- **Separate Chapter (*who*) and Story (*what*):** Switch between a chapter's curated preset plots or generate a 24h caller-scoped custom plot via `POST /api/custom-story`.
 - **VOI deal desk & escrow verification:** Prices derive from Expected Value of Sample Information (EVSI). Cheap-talk payment claims are blocked in Python; winning requires both cleared trust *and* verified escrow (`POST /api/deal/stage-escrow` + 4-digit PIN spoken or DTMF `#PIN#`).
 - **Persistent relationship & identity memory:** Earn trust stages (`BURNED` to `INNER_CIRCLE`), give a burner name the NPC remembers across preset jobs, and get recency-aware callbacks. Rotating identity resets memory while keeping your daily FinOps quota intact.
 

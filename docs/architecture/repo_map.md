@@ -142,31 +142,43 @@ crosswire-parley/
     ├── vite.config.ts                    # Dev proxy -> :8000
     └── src/
         ├── App.tsx                       # Split-screen layout, story tabs, live wiretap log, escrow wiring
+        ├── index.css
+        ├── main.tsx
+        ├── vite-env.d.ts
         ├── types/broker.ts               # Shared TS contracts matching backend schemas
         ├── services/{api.ts, format.ts}
+        ├── test/setup.ts                 # Vitest DOM setup
         ├── hooks/
         │   ├── useChapters.ts            # Loads /api/chapters (explicit error/retry banner)
         │   ├── useHealth.ts              # Polls /health for live security/FinOps badges
         │   ├── useCallerId.ts            # Persistent localStorage ID + rotation
         │   ├── useTwilioVoice.ts         # @twilio/voice-sdk lifecycle + story_id forwarding
-        │   └── useBrokerSocket.ts        # Standby-safe authenticated WS /ws/ui/{caller_id}
+        │   ├── useBrokerSocket.ts        # Standby-safe authenticated WS /ws/ui/{caller_id}
+        │   └── useBrokerSocket.test.ts
         └── components/
-            ├── common/ErrorBoundary.tsx
-            ├── layout/HeaderBar.tsx
+            ├── layout/
+            │   ├── ErrorBoundary.tsx
+            │   └── HeaderBar.tsx
             ├── dialer/
             │   ├── DifficultySelector.tsx
             │   ├── CallControls.tsx      # Dial, hangup, mute, toggleable 0–9/*/# DTMF keypad
             │   ├── AuctionTimer.tsx      # Accessible SVG countdown + live warnings
-            │   └── IdentityMemoryPanel.tsx # Trust bar, burner rotation toast & confirmation
+            │   ├── AuctionTimer.test.tsx
+            │   ├── IdentityMemoryPanel.tsx # Trust bar, burner rotation toast & confirmation
+            │   └── IdentityMemoryPanel.test.tsx
             ├── telemetry/
             │   ├── PsychMeters.tsx       # Progressbar ARIA + pre-call starting stats
             │   ├── DealDeskStrip.tsx     # Budget, ask, rival band, offer, Stage Escrow & PIN banner
+            │   ├── DealDeskStrip.test.tsx
             │   ├── TacticBadge.tsx
             │   └── MemoryFlagsList.tsx
             └── payoff/
                 ├── DecryptTerminal.tsx   # Reload-safe fuzzy decrypt terminal
+                ├── DecryptTerminal.test.tsx
                 ├── DossierModal.tsx      # Focus-trapped modal with epilogue, trust delta & Deal Grade
-                └── PostLossDebrief.tsx   # Actionable debrief on loss states
+                ├── DossierModal.test.tsx
+                ├── PostLossDebrief.tsx   # Actionable debrief on loss states
+                └── PostLossDebrief.test.tsx
 ```
 
 ## 2. Responsibility Quick Reference

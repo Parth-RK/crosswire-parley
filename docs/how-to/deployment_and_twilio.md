@@ -48,6 +48,6 @@ EVAL_MODEL=gemini/gemini-2.5-flash
 DISABLE_THINKING=true
 ```
 
-- Leave `VOICE_ID_EASY`, `VOICE_ID_MEDIUM`, `VOICE_ID_HARD`, and `VOICE_ID_HELL` blank to use Twilio's default voice, or supply valid ElevenLabs v4 library IDs (`VOICE_ID-v4-SPEED_STABILITY_SIMILARITY`). Do not embed SSML tags in spoken text; ElevenLabs v4 reads them literally.
+- Leave `VOICE_ID_EASY`, `VOICE_ID_MEDIUM`, `VOICE_ID_HARD`, and `VOICE_ID_HELL` blank (or with `xxxxxxxx-...` placeholders) so `twiml_builder.py` omits `voice="..."` and Twilio picks a default ElevenLabs voice. Supply valid ElevenLabs v4 library IDs (`VOICE_ID-v4-SPEED_STABILITY_SIMILARITY`) to pin specific voices. Do not embed SSML tags in spoken text; ElevenLabs v4 reads them literally.
 - If using `gemma-4-31b-it`, set `DISABLE_THINKING=false` (Google rejects `thinkingBudget=0` on that model).
 - Tune `MAX_DAILY_SECONDS_PER_CALLER`, `MAX_CONCURRENT_CALLS`, `TOKEN_RATE_LIMIT_PER_HOUR`, `STORY_RATE_LIMIT_PER_HOUR`, `PSTN_MAX_DURATION_SEC`, `IDLE_SILENCE_WARN_SEC`, and `IDLE_SILENCE_HANGUP_SEC` in `.env`.

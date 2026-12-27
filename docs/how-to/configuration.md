@@ -8,7 +8,7 @@ Every external service is configured in `.env` at the repo root and validated by
 | :--- | :--- | :--- |
 | **Offline CLI & Tier-1 Tests** | Python 3.11+, local SQLite (`SQLITE_PATH`, auto-created), `chapters/*.json` | Twilio, cloud LLMs, Node/Vite |
 | **Local UI + Local LLM (Ollama / vLLM / LM Studio)** | Python 3.11+, Node 20+, local SQLite, running local model server (`FAST_MODEL` & `EVAL_MODEL`) | Cloud LLM keys, Twilio PSTN DID |
-| **Live Browser Voice (`@twilio/voice-sdk`)** | `PUBLIC_HOST`, `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_TWIML_APP_SID`, `TWILIO_AUTH_TOKEN` (prod), 1 LLM provider | `TWILIO_PHONE_NUMBER` (PSTN only), ElevenLabs `VOICE_ID_*` (blank uses Twilio default voice), Usage Trigger webhooks |
+| **Live Browser Voice (`@twilio/voice-sdk`)** | `PUBLIC_HOST`, `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_TWIML_APP_SID`, `TWILIO_AUTH_TOKEN` (prod), 1 LLM provider | `TWILIO_PHONE_NUMBER` (PSTN only), ElevenLabs `VOICE_ID_*` (blank omits `voice` so Twilio picks a default ElevenLabs voice), Usage Trigger webhooks |
 | **Production (Browser SDK + US PSTN)** | All Browser Voice variables, `TWILIO_PHONE_NUMBER`, `ENVIRONMENT=production`, `UI_TOKEN_SECRET`, HTTPS/WSS reverse proxy | ElevenLabs `VOICE_ID_*`, Usage Trigger webhooks, secondary LLM keys |
 
 ## 2. Environment Variables
@@ -35,7 +35,7 @@ Copy `.env.example` to `.env`. Never commit `.env`.
 | `FAST_MAX_TOKENS` | Optional | `100` | Token cap for Fast spoken replies (`StreamingSanitizer` still enforces 28 words). |
 | `EVAL_MAX_TOKENS` | Optional | `350` | Prevents mid-JSON truncation on the Slow evaluator. |
 | `EVAL_WAIT_MS` | Optional | `550` | Wait budget before Fast speech falls back to prior state (`1200ms` near terminal). |
-| `DISABLE_THINKING` | Optional | `true` | Sends `reasoning_effort="none"` on `gemini/`, `openai/`, and `vertex_ai/` models to avoid thinking latency and token burn. Note: `gemma-4-31b-it` rejects `thinkingBudget=0` with HTTP 400; use `gemini/gemini-2.5-flash` or set `DISABLE_THINKING=false`. |
+| `DISABLE_THINKING` | Optional | `true` | Sends `reasoning_effort="none"` on models starting with `gemini/`, `openai/`, or `vertex_ai/` only (`ollama_chat/` and `anthropic/` are untouched). Note: `gemma-4-31b-it` rejects `thinkingBudget=0` with HTTP 400; use `gemini/gemini-2.5-flash` or set `DISABLE_THINKING=false`. |
 | `GEMINI_API_KEY` | If using `gemini/...` | `""` | Google AI Studio / Gemini key. |
 | `OPENAI_API_KEY` | If using `openai/...` | `""` | OpenAI or compatible endpoint key. |
 | `ANTHROPIC_API_KEY` | If using `anthropic/...` | `""` | Anthropic Claude key. |
@@ -53,7 +53,7 @@ Copy `.env.example` to `.env`. Never commit `.env`.
 
 ### Voice IDs (Optional)
 
-Leave `VOICE_ID_EASY`, `VOICE_ID_MEDIUM`, `VOICE_ID_HARD`, and `VOICE_ID_HELL` blank (or remove placeholder `xxxxxxxx-...` values) to use Twilio's default voice. To override with ElevenLabs v4, set `VOICE_ID-MODEL-SPEED_STABILITY_SIMILARITY`. Automatic `language="multi"` works best with Deepgram `nova-3-general` and ElevenLabs.
+Leave `VOICE_ID_EASY`, `VOICE_ID_MEDIUM`, `VOICE_ID_HARD`, and `VOICE_ID_HELL` blank (or leave `xxxxxxxx-...` placeholders as-is) to omit the `voice` attribute while keeping `ttsProvider="ElevenLabs"`, letting Twilio pick its default ElevenLabs voice (required for `language="multi"`). To override with a specific ElevenLabs v4 voice, set `VOICE_ID-MODEL-SPEED_STABILITY_SIMILARITY`.
 
 ### FinOps, Rate Limits & Telemetry
 
@@ -108,6 +108,6 @@ python -m app.interfaces.cli.harness --adversarial
 ## 4. Local Tunnel & Cloud Setup
 
 - **Backend:** `uvicorn app.main:app --reload --port 8000` (run single-worker only: `--workers 1`, because `SessionRegistry` and `UIHub` live in process memory).
-- **Frontend:** `npm run dev` in `frontend/` proxies `/token`, `/api`, `/twiml`, `/voice`, `/twilio`, `/health`, and `/ws` to `http://localhost:8000` (override with `BROKER_BACKEND_URL`).
+- **Frontend:** `npm run dev` in `frontend/` proxies `/token`, `/api`, `/twiml`, `/health`, and `/ws` to `http://localhost:8000` (override with `BROKER_BACKEND_URL`).
 - **Tunnel for Twilio testing:** Run `ngrok http 8000`, set `PUBLIC_HOST=<bare-ngrok-host>` in `.env`, restart `uvicorn`, and point your TwiML App / phone number webhooks to `https://<bare-ngrok-host>/twiml`.
 - **Production:** Set `ENVIRONMENT=production`, `PUBLIC_HOST`, and `UI_TOKEN_SECRET`, then run `docker compose up --build -d` behind TLS.
