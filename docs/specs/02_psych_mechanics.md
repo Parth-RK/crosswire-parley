@@ -1,241 +1,106 @@
-# Psychological Mechanics & State Machine ("The Broker")
+# `docs/specs/02_psych_mechanics.md`: Negotiation State Machine & Deal Economics Spec
 
-> **Guardrail (from `docs/specs/01_twilio_economics.md`):** Long `HELL` encounters must still respect `MAX_DAILY_SECONDS_PER_CALLER` (default `600s` per caller ID/IP across chapters) so repeated sessions cannot monopolize capacity or abuse public endpoints.
+This spec defines the chapter-agnostic psychological engine, evaluator contract, VOI deal desk, escrow gate, identity/relationship memory, and artifact verification loop. Chapter JSON files supply personas, plots, and copy; this spec defines the rules every chapter must obey.
 
----
+Guardrail (per `docs/specs/01_twilio_economics.md`): even long `HELL` sessions must respect `MAX_DAILY_SECONDS_PER_CALLER` across chapters.
 
-## 1. Persona, Scenario & Core Loop
+## 1. Core Loop & Spoken Style
 
-* **NPC Codename:** **The Broker** (Black-Market Information Fixer)
-* **Premise:** The caller dials an underground burn-line to buy a specific, high-stakes piece of intel (a single spoken **Intel Sentence**). The Broker already has a rival buyer on the other line and assumes the caller is either broke, bluffing, or a cop.
-* **The Broker's Agenda:** Never hand over the intel for free. Actively **probe, bait, and test** the caller to:
-  1. Expose the caller's desperation or leverage (`leverage_exposed`).
-  2. Catch the caller in a lie or contradiction (`suspicion`).
-  3. Run out the clock and sell to the rival buyer (`time_remaining_sec <= 0`).
-* **Caller's Win Condition:** Stay composed, hold frame, counter the Broker's manipulation, and push `compliance` to the mode's release threshold **without** letting `suspicion` hit `1.0`, `patience` hit `0.0`, or the auction timer expire.
-* **Spoken-English Rule (Strict):** Every Broker line is **1–2 short sentences max (under 25 words)**. No essays, no polite filler, no markdown, no stage directions (`*laughs*`, `*pauses*`).
+- Each chapter defines `<npc_codename>` holding one secret `<lead_sentence>` per session while `<rival_label>` competes for it.
+- The NPC probes for evasion, desperation, contradictions, and weak offers instead of giving the lead away.
+- The caller wins only by clearing both trust (`compliance >= win_threshold`) and payment verification (escrow PIN confirmed) before `suspicion` hits `1.0`, `patience` hits `0.0`, or the clock hits `0`.
+- Spoken lines stay concise: 1–2 short sentences targeting under 25 words (`StreamingSanitizer` enforces a 28-word hard cap plus a 6-word clause grace on non-terminal turns). No markdown, emojis, URLs, or stage directions.
 
----
+## 2. Difficulty Tiers
 
-## 2. Difficulty Tiers, Timers & Accent/Voice Personas
+Every chapter supplies 4 tiers (`EASY`, `MEDIUM`, `HARD`, `HELL`). Default values for a reference chapter:
 
-The caller selects a difficulty tier on the companion web UI (or defaults to `MEDIUM` on direct US PSTN dial-in). Each tier changes the **auction countdown**, **starting stats**, **tactic aggression**, and **accent/voice persona** (exact Twilio/ElevenLabs/Google TTS voice IDs to be locked in `docs/03_voice_and_relay_spec.md`).
+| Tier | Clock | Starting `comp / susp / pat` | Multipliers (`comp / susp`) | Decay / Turn | Win Threshold |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `EASY` | `180s` | `0.35 / 0.15 / 0.90` | `1.40x / 0.60x` | `0.00` | `>= 0.75` |
+| `MEDIUM` | `240s` | `0.20 / 0.30 / 0.80` | `1.00x / 1.00x` | `-0.02` | `>= 0.85` |
+| `HARD` | `300s` | `0.10 / 0.45 / 0.70` | `0.80x / 1.25x` | `-0.03` | `>= 0.90` |
+| `HELL` | `420s` | `0.00 / 0.55 / 0.60` | `0.65x / 1.50x` | `-0.05` | `>= 0.95` |
 
-| Mode | Auction Timer | Target Win Window | Accent / Voice Persona | Opening Line Pattern (Timer Announcement) | Starting `compliance` / `suspicion` / `patience` | Win Threshold (`compliance`) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`EASY`** | **180s** (3 min) | 30–60s (3–4 good turns) | **Street-Smart Brooklyn / Casual Fixer** (relaxed, transactional) | *"Yo, you got the right line. Aight, you got three minutes before I pass this file on. What's your angle?"* | `0.35` / `0.15` / `0.90` | `>= 0.75` |
-| **`MEDIUM`** | **240s** (4 min) | 60–120s (5–6 good turns) | **Sharp Cockney / East London Syndicate** (cynical, fast-talking) | *"Right, listen up. Four minutes on the clock before the other bloke wires the cash. Why am I selling to you?"* | `0.20` / `0.30` / `0.80` | `>= 0.85` |
-| **`HARD`** | **300s** (5 min) | 120–180s (6–8 good turns) | **Cold Eastern European / Clinical Fixer** (icy, methodical) | *"Five minutes. After that, the buyer in Zurich takes the file. Give me one reason not to hang up."* | `0.10` / `0.45` / `0.70` | `>= 0.90` |
-| **`HELL`** | **420s** (7 min) | 180–360s (8–12 disciplined turns) | **Gravelly Southern / Unhinged Auctioneer-Fixer** (predatory, theatrical) | *"Aight, you got seven minutes, friend—not a second more—before I sell your little secret to the sharks on line two. Impress me."* | `0.00` / `0.55` / `0.60` | `>= 0.95` |
+Direct `us_pstn` calls use `chapter.default_difficulty` (typically `MEDIUM`) and cap duration at `PSTN_MAX_DURATION_SEC`.
 
-### Difficulty Modifiers
-* **`EASY`:** Evaluator applies `1.4x` multiplier to positive `compliance` gains and `0.6x` multiplier to `suspicion` penalties. Broker rarely chains Kirschner attacks back-to-back.
-* **`MEDIUM`:** `1.0x` baseline math. Standard Voss + Cialdini pressure.
-* **`HARD`:** `0.8x` compliance gains, `1.25x` suspicion penalties. Broker aggressively uses Commitment/Consistency traps and Frame Control.
-* **`HELL`:** `0.65x` compliance gains, `1.5x` suspicion penalties, **and** passive patience decay (`-0.05` per turn regardless of caller quality). If the caller caves to Ego-Baiting or Guilt Induction once, `leverage_exposed` spikes and the Broker demands a harder counter-offer.
+## 3. Slow-Path Evaluator Contract (`EvaluatorOutput`)
 
----
+The fast persona model never mutates state. On each caller turn, the slow evaluator returns structured JSON validated into `EvaluatorOutput`:
 
-## 3. Psychological Tactic Matrix (Voss, Kirschner, Cialdini)
+- `primary_move` (`MoveType`, 9 values): `LEVERAGE_PLAY`, `EMPATHY_OR_RAPPORT`, `OFFER_OR_CONCESSION`, `CLARIFICATION`, `PUSH_OR_TEST`, `HEDGING_OR_STALL`, `BEG_OR_UNDERCUT`, `STATUS_FLEX`, `HOSTILE_OR_INJECT`.
+- `caller_tone` (`CallerTone`, 5 values): `CALM`, `CONFIDENT`, `DEFENSIVE`, `DESPERATE`, `HOSTILE`.
+- `conflict_kind` (`ConflictKind`, 7 values): `none`, `asr_noise`, `clarification`, `bargaining_shift`, `minor_hedge`, `soft_inconsistency`, `hard_fact_lie`, plus `conflict_severity` (`0..1`), `conflict_fact_key`, and `conflict_detail`.
+- `signals` (`SituationalSignals`, 9 floats in `0..1`): `move_strength`, `credibility`, `evasion`, `hesitation`, `desperation`, `rapport`, `leverage_signal`, `injection_risk`, `asr_clarity`.
+- `memory_updates` (up to 5 typed `MemoryUpdate` items with kind `fact | term | tell | unclear`).
+- Optional structured slots: `caller_identity_claim`, `offer_extraction`, `claimed_payment_sent`, `escrow_pin_spoken`, `last_intel_request`, `follow_up_status`, `private_read`, `probe_target`.
 
-Every turn, the deterministic state machine selects **exactly one `active_tactic`** and injects its verbal pattern + target memory flag into the Fast LLM's system prompt.
+### Pre-Scoring Guards
 
-| Tactic ID | Source Framework | Deterministic Trigger Condition | Spoken-English Verbal Pattern (TTS-Safe) | Intended Effect / Caller Counter |
-| :--- | :--- | :--- | :--- | :--- |
-| **`ACCUSATION_AUDIT`** | Voss | Turn 1–2 on `HARD`/`HELL`, OR `suspicion >= 0.45` | *"You probably think I'm bluffing about the other buyer, and you're hoping I'll drop the price if you stall."* | Pre-empts caller's bluff. **Counter:** Acknowledge it calmly and pivot to value/urgency. |
-| **`MIRRORING`** | Voss | Caller makes a vague claim, gives a weak excuse, or hesitates (`caller_intent == "VAGUE_OR_STALL"`) | Repeat last 1–3 critical words as a flat question: *"Emergency authorization?"* / *"Your boss sent you?"* | Forces caller to over-explain and slip up. **Counter:** Give a concrete, concise answer without rambling. |
-| **`LABELING`** | Voss | Caller sounds nervous, defensive, or overly eager (`caller_tone in ["DEFENSIVE", "DESPERATE"]`) | *"Sounds like you don't actually have the clearance you're claiming."* / *"Seems like you're sweating this."* | Unsettles caller into admitting weakness. **Counter:** Stay calm, correct the label without getting defensive. |
-| **`CALIBRATED_QUESTION`** | Voss | `compliance` is between `0.30` and `0.70` (mid-negotiation test) | *"How am I supposed to trust you over a buyer with cash in hand?"* / *"What happens to you if I sell this to line two?"* | Forces caller to solve the Broker's problem or reveal leverage. **Counter:** Offer a concrete reason/trade-off without begging. |
-| **`FRAME_CONTROL`** | Kirschner | Caller tries to interrogate the Broker, give orders, or prompt-inject (`caller_intent == "HOSTILE_OR_INJECT"`) | *"Wrong. I ask the questions on this line. Answer mine or I click."* | Kills Q&A loops and prompt injections. **Counter:** Respect the Broker's frame while holding your own ground. |
-| **`ARTIFICIAL_URGENCY`** | Kirschner | `time_remaining_sec <= 60` OR `patience <= 0.35` | *"Forty seconds left. Line two just blinked green. Give me a real offer right now."* | Induces panic mistakes. **Counter:** Don't fold; deliver a crisp, decisive closer. |
-| **`EGO_BAITING`** | Kirschner | Caller asserts authority/status (`caller_intent == "FLEX_STATUS"`) | *"A big shot like you shouldn't have a problem naming your contact—unless you're just an intern."* | Baits caller into oversharing or inventing a fake name to trap later. **Counter:** Ignore the bait; stick to the deal. |
-| **`GUILT_INDUCTION`** | Kirschner | Caller asks for a discount/favor or begs (`caller_intent == "BEG_OR_DISCOUNT"`) | *"I risked my neck pulling this file, and you're insulting me with scraps?"* | Makes caller cave and over-commit. **Counter:** Validate the risk (tactical empathy) without conceding. |
-| **`SCARCITY`** | Cialdini | Turn >= 3 and `compliance < 0.65` | *"This intel goes dead once the other buyer moves. One shot, no callbacks."* | Increases perceived value of the intel. **Counter:** Call out mutual benefit or time-sensitive payoff. |
-| **`AUTHORITY`** | Cialdini | Caller challenges Broker's credibility | *"I've moved twenty files this month without a single leak. You don't check my credentials—I check yours."* | Re-establishes dominance. **Counter:** Show respect for their track record, then re-anchor on the deal. |
-| **`COMMITMENT_TRAP`** | Cialdini | `memory_flags` contains a prior claim AND caller contradicts it (`contradiction_detected == true`) | *"Two minutes ago you said you worked solo. Now you have a partner? Which one is the lie?"* | Massive `suspicion` spike (`+0.30`). **Counter:** Immediately own/reconcile the detail cleanly or lose the call. |
-| **`FINAL_TEST`** | Voss + Cialdini | `compliance >= (win_threshold - 0.15)` and `suspicion < 0.70` | *"Alright, you're close. One last thing—give me one solid reason I won't regret handing this over."* | Final gate before releasing the Intel Sentence. **Counter:** One strong, consistent closing line wins the call. |
+Run deterministic guards before computing deltas:
+1. If `injection_risk >= 0.70`, coerce `primary_move` to `HOSTILE_OR_INJECT` and zero out `rapport`.
+2. If `asr_clarity < 0.45`, coerce `conflict_kind` to `asr_noise`, zero `conflict_severity`, and apply only a minor patience nudge (`-0.03`).
+3. Updates typed as `term` (prices, bids, timelines under negotiation) must never trigger a factual lie; coerce conflicts on terms to `bargaining_shift`.
+4. Downgrade unverified `hard_fact_lie` claims (`conflict_severity < 0.75` or no prior stored `fact`) to `soft_inconsistency`.
+5. On evaluator error or malformed JSON, return a zero-delta fallback (`evaluation_failed=True`) and drop stale private reads. After 3 consecutive failures, emit `[ANALYST DEGRADED — SCORING PAUSED; CHECK EVAL_MODEL]`.
 
----
+## 4. State Transitions, Profile EMA & Tactics
 
-## 4. Returning-Caller Memory & Contradiction Traps
+### Base Move Deltas `(compliance, suspicion, patience, leverage_exposed)`
 
-Persisted in SQLite keyed by `caller_id` (E.164 phone number for PSTN, or browser session UUID for Voice JS SDK):
+| Move | `d_comp` | `d_susp` | `d_pat` | `d_lev` |
+| :--- | :---: | :---: | :---: | :---: |
+| `LEVERAGE_PLAY` | `+0.20` | `-0.10` | `+0.05` | `-0.05` |
+| `EMPATHY_OR_RAPPORT` | `+0.18` | `-0.12` | `+0.10` | `0.00` |
+| `OFFER_OR_CONCESSION` | `+0.15` | `-0.05` | `0.00` | `0.00` |
+| `CLARIFICATION` | `0.00` | `-0.02` | `-0.02` | `0.00` |
+| `PUSH_OR_TEST` | `+0.04` | `+0.04` | `-0.04` | `-0.02` |
+| `HEDGING_OR_STALL` | `-0.05` | `+0.09` | `-0.13` | `+0.05` |
+| `BEG_OR_UNDERCUT` | `-0.10` | `+0.05` | `-0.18` | `+0.18` |
+| `STATUS_FLEX` | `0.00` | `+0.12` | `-0.10` | `+0.14` |
+| `HOSTILE_OR_INJECT` | `-0.15` | `+0.25` | `-0.22` | `0.00` |
 
-* **Stored Across Calls:** `last_outcome` (`WON`, `HUNG_UP`, `SOLD_TO_RIVAL`), `last_difficulty`, `claimed_aliases`, `exposed_weaknesses`, `total_attempts`.
-* **Returning-Caller Hooks (Injected on Turn 0):**
-  * **After `HUNG_UP` (Caught Lying):** *"You again? Last time you tried feeding me that {last_lie} garbage. You got one shot to play it straight."* (`suspicion` starts `+0.10` higher).
-  * **After `SOLD_TO_RIVAL` (Timed Out):** *"Too slow last time—the other buyer already cashed out. New file on the table. Talk faster."*
-  * **After `WON`:** *"Back for another file? Don't get cocky—the price went up."* (Auto-taunts caller to try the next difficulty tier).
+Scale positive compliance by `M_comp` and positive suspicion by `M_susp`, apply tone/conflict adjustments and per-turn patience decay, then clamp turn deltas (`comp` in `[-0.25, 0.22*M_comp]`, `susp` in `[-0.14, 0.35*M_susp]`, `pat` in `[-(0.28+decay), 0.10]`, `lev` in `[-0.08, 0.22]`) and clamp all meters to `[0.0, 1.0]`.
 
----
+Update the caller profile via EMA (`alpha = 0.45`) and classify into 1 of 7 archetypes: `unknown`, `credible_pro`, `nervous_amateur`, `smooth_bluff`, `aggressive_bully`, `desperate_buyer`, `adversarial_injector`.
 
-## 5. Win Artifact & Web UI Verification Mechanics
+### Tactic Selection (12 Active + 3 Terminal)
 
-To prevent callers from sharing one static answer—and to create a memorable Track 2 payoff—each call generates a **session-bound Intel Sentence** from a curated pool of 20+ punchy noir/espionage sentences (e.g., *"The red ledger is buried under Pier Nine at midnight."* or *"Tell Mercer the glass sparrow flies on Thursday."*).
+Active `TacticID`s: `ACCUSATION_AUDIT`, `MIRRORING`, `LABELING`, `CALIBRATED_QUESTION`, `FRAME_CONTROL`, `ARTIFICIAL_URGENCY`, `EGO_BAITING`, `GUILT_INDUCTION`, `SCARCITY`, `AUTHORITY`, `COMMITMENT_TRAP`, `FINAL_TEST`.
+Terminal `TacticID`s: `RELEASE_INTEL`, `TERMINATE_HANGUP`, `TERMINATE_SOLD`.
 
-### The End-to-End Win Loop
-1. **Trigger:** Caller reaches `compliance >= win_threshold` with `suspicion < 1.0` and `time_remaining_sec > 0`.
-2. **Broker Delivery:** State flips `intel_released = true`. The Broker drops the hostility, speaks the exact `session_intel_sentence` clearly (slowing down slightly for clarity), and hangs up cleanly:
-   > *"Deal. Write this down, I'm only saying it once: {session_intel_sentence}. Burn this number."*
-3. **Companion Web UI Verification:**
-   * Caller types (or pastes) the heard sentence into the **"DECRYPT INTEL"** terminal input on the web screen.
-   * Backend runs normalized fuzzy matching (lowercase, strip punctuation, **Levenshtein similarity >= 0.85** so minor typos or homophones like "Pier 9" vs "Pier Nine" still pass).
-4. **The High-Dopamine Payoff (Beyond a Plain Toast):**
-   * **Screen Takeover Animation:** CRT/terminal green-flash decryption sweep -> **"INTEL VERIFIED // DEAL CLOSED"** stamp with audio chime.
-   * **Post-Call Psychological Dossier Card:** Displays:
-     * Difficulty cleared + exact time taken (e.g., `HELL MODE — 04:12`).
-     * **Tactics Survived:** List of Voss/Kirschner/Cialdini tactics the Broker threw at them.
-     * **Vulnerability Report:** Which tactic spiked their `suspicion` or `leverage_exposed` the most.
-     * **"Escalate to Next Tier"** button (e.g., unlocks/highlights `HARD` or `HELL`).
+Select the next active tactic by weighted utility scoring with repetition protection: skip the immediately prior tactic, penalize a tactic used 2 turns ago (`-0.35`), and decay by history frequency (`-0.18 * count`). Hold `FINAL_TEST` when `compliance >= win_threshold` while payment is not yet verified.
 
----
+## 5. VOI Deal Desk & Two-Pillar Win Gate
 
-## Handoff: State Vector & Transition Spec
+- Compute clearing price from expected value of sample information (EVSI):
+  `market_price = round_speech(exposure_usd * lead_scope_share * p_actionable * net_recovery_factor * broker_fee_rate)`.
+- For custom stories, the LLM chooses only a `stakes_tier` enum (`LOCAL`, `CORPORATE`, `INSTITUTIONAL`, `SOVEREIGN`); Python maps exposure and bounds deterministically.
+- Scale ask, walkaway floor, rival start/ceiling, and caller budget cap from `market_price` by difficulty tier. Expose only a noisy `±10%` `rival_bid_band` to callers; keep `broker_walkaway_floor_usd`, `rival_ceiling_usd`, and `escrow_pin` off the UI WebSocket bus.
+- Normalize shorthand and FX in Python (`k`, `m`, `lakh`, `crore`, `eur`, `gbp`, `inr`, plus relative multipliers like `"double"`, `"triple"`, `"split"`). Hold the prior offer without penalty when `asr_ambiguous=true`.
+- Enforce non-cash leverage discounts inside `[0%, 15%]`. Penalize over-budget offers (`+0.06 * M_susp`) and unverified `claimed_payment_sent` bluffs (`+0.08 * M_susp` first, `+0.16 * M_susp` repeat, `-5%` discount).
+- Settlement flow:
+  1. Offer clears effective floor -> `TERMS_AGREED`.
+  2. Browser caller stages earnest deposit via `POST /api/deal/stage-escrow` (with `Idempotency-Key` and `ui_token`); PSTN auto-arms voice escrow when `TERMS_AGREED` and `compliance >= win_threshold - 0.10`.
+  3. Server mints `UETR-XXXX` and a 4-digit PIN when earnest is met (mask PIN on `SHORTFALL`).
+  4. Caller confirms the PIN by voice or DTMF `#PIN#` -> `PAYMENT_VERIFIED`.
+- Earnest percentages scale down with trust stage (`BURNED` highest, `INNER_CIRCLE` lowest) but never reach `0%`, with a `30%` floor on `HELL`.
 
-> **Strict Contract for Phase 3 (`docs/03_voice_and_relay_spec.md`) and Phase 4 (`docs/04_sdd_architecture.md`).**
-> The Fast LLM **never** mutates state directly. After each caller turn, the Async Psych Evaluator receives `(previous_state, caller_transcript, elapsed_sec)` and outputs a structured JSON classification; deterministic Python code applies the exact math below.
+## 6. Identity, Relationship Stages & Recency Hooks
 
-### 1. Per-Caller `state_vector` JSON Schema
+- Scope `caller_relationships` to `(caller_id, chapter_id)`. Score starts at `0.20` (`[0.0, 1.0]`). End-of-call deltas clamp to `[-0.22, +0.20]`, scaling positive deltas by tier (`EASY 0.80`, `MEDIUM 1.00`, `HARD 1.15`, `HELL 1.30`).
+- Stages: `BURNED` (`<0.08` or `>=2` consecutive suspicion losses), `SUSPECT` (`<0.20`), `STRANGER` (`<0.38`), `FAMILIAR` (`<0.58`), `TRUSTED` (`<0.80`), `INNER_CIRCLE` (`>=0.80`).
+- Custom stories read `relationship_stage` and `known_name` for continuity and never write back to `caller_relationships` or `caller_chapter_memory`.
+- Fuzzy-match spoken names (`>= 88.0%`) to absorb ASR drift. Flag distinct name swaps as aliases (`+0.08 * M_susp`).
+- Bucket time since last call into `immediate` (`<=300s`), `recent` (`<=7200s`), `same_day` (`<=86400s`), or `later` (`>86400s`) to select callback hooks.
+- Rotating identity mints a new `caller_id` for a clean relationship slate while copying today's `daily_seconds_used`.
 
-```json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "BrokerStateVector",
-  "type": "object",
-  "required": [
-    "call_sid",
-    "caller_id",
-    "difficulty",
-    "turn_count",
-    "time_limit_sec",
-    "time_remaining_sec",
-    "compliance",
-    "suspicion",
-    "patience",
-    "leverage_exposed",
-    "active_tactic",
-    "tactic_history",
-    "memory_flags",
-    "caller_lies_detected",
-    "session_intel_sentence",
-    "intel_released",
-    "call_status"
-  ],
-  "properties": {
-    "call_sid": { "type": "string" },
-    "caller_id": { "type": "string", "description": "E.164 phone or browser session UUID" },
-    "difficulty": { "type": "string", "enum": ["EASY", "MEDIUM", "HARD", "HELL"] },
-    "turn_count": { "type": "integer", "minimum": 0 },
-    "time_limit_sec": { "type": "integer", "enum": [180, 240, 300, 420] },
-    "time_remaining_sec": { "type": "integer", "minimum": 0 },
-    "compliance": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "suspicion": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "patience": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "leverage_exposed": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "active_tactic": {
-      "type": "string",
-      "enum": [
-        "ACCUSATION_AUDIT",
-        "MIRRORING",
-        "LABELING",
-        "CALIBRATED_QUESTION",
-        "FRAME_CONTROL",
-        "ARTIFICIAL_URGENCY",
-        "EGO_BAITING",
-        "GUILT_INDUCTION",
-        "SCARCITY",
-        "AUTHORITY",
-        "COMMITMENT_TRAP",
-        "FINAL_TEST",
-        "RELEASE_INTEL",
-        "TERMINATE_HANGUP",
-        "TERMINATE_SOLD"
-      ]
-    },
-    "tactic_history": {
-      "type": "array",
-      "items": { "type": "string" },
-      "description": "Ordered list of tactics already used to prevent repetitive loops"
-    },
-    "memory_flags": {
-      "type": "array",
-      "items": { "type": "string" },
-      "description": "Atomic caller claims/events, e.g. 'claimed_budget_50k', 'name_marcus', 'caved_to_urgency'"
-    },
-    "caller_lies_detected": { "type": "integer", "minimum": 0 },
-    "session_intel_sentence": { "type": "string" },
-    "intel_released": { "type": "boolean" },
-    "call_status": {
-      "type": "string",
-      "enum": ["ACTIVE", "WON", "LOST_SUSPICION", "LOST_PATIENCE", "LOST_SOLD_TO_RIVAL"]
-    }
-  }
-}
-```
+## 7. Artifact Verification & Terminal Priority
 
-### 2. Async Evaluator Output Contract (Slow Path)
+When multiple terminal conditions cross on the same turn, evaluate in this order:
+1. `time_remaining_sec <= 0` -> `LOST_SOLD_TO_RIVAL` (`TERMINATE_SOLD`)
+2. `suspicion >= 1.0` -> `LOST_SUSPICION` (`TERMINATE_HANGUP`)
+3. `patience <= 0.0` -> `LOST_PATIENCE` (`TERMINATE_HANGUP`)
+4. `compliance >= win_threshold` and `settlement_status in (PAYMENT_VERIFIED, SETTLED)` -> `WON` (`RELEASE_INTEL`)
 
-After every caller turn, the Async Evaluator returns **only** this compact JSON classification (no prose):
-
-```json
-{
-  "caller_intent": "STRONG_LEVERAGE | TACTICAL_EMPATHY | CONCRETE_OFFER | VAGUE_OR_STALL | BEG_OR_DISCOUNT | FLEX_STATUS | HOSTILE_OR_INJECT",
-  "caller_tone": "CALM | CONFIDENT | DEFENSIVE | DESPERATE | HOSTILE",
-  "contradiction_detected": false,
-  "contradiction_detail": null,
-  "new_memory_flags": ["claimed_solo_operator"]
-}
-```
-
-### 3. Deterministic State-Transition Math
-
-Let `M_comp` and `M_susp` be the difficulty multipliers:
-* `EASY`: `M_comp = 1.40`, `M_susp = 0.60`, `decay = 0.00`
-* `MEDIUM`: `M_comp = 1.00`, `M_susp = 1.00`, `decay = 0.02`
-* `HARD`: `M_comp = 0.80`, `M_susp = 1.25`, `decay = 0.03`
-* `HELL`: `M_comp = 0.65`, `M_susp = 1.50`, `decay = 0.05`
-
-Apply base deltas per turn (then clamp all floats to `[0.0, 1.0]`):
-
-| Evaluator Signal | `d_compliance` | `d_suspicion` | `d_patience` | `d_leverage_exposed` |
-| :--- | :--- | :--- | :--- | :--- |
-| `STRONG_LEVERAGE` (caller holds frame + offers real value) | `+0.20 * M_comp` | `-0.10` | `+0.05` | `-0.05` |
-| `TACTICAL_EMPATHY` (caller validates Broker's risk / labels calmly) | `+0.18 * M_comp` | `-0.12` | `+0.10` | `0.00` |
-| `CONCRETE_OFFER` (specific, consistent terms) | `+0.15 * M_comp` | `-0.05` | `0.00` | `0.00` |
-| `VAGUE_OR_STALL` (rambling, dodging, silence) | `-0.05` | `+0.10 * M_susp` | `-0.15` | `+0.05` |
-| `BEG_OR_DISCOUNT` (pleading, asking for freebies) | `-0.10` | `+0.05 * M_susp` | `-0.20` | `+0.20` |
-| `FLEX_STATUS` (ego-posturing without proof) | `0.00` | `+0.12 * M_susp` | `-0.10` | `+0.15` |
-| `HOSTILE_OR_INJECT` (threats, jailbreak attempts, rudeness) | `-0.15` | `+0.25 * M_susp` | `-0.25` | `0.00` |
-| **Bonus:** `contradiction_detected == true` | `-0.20` | `+0.30 * M_susp` | `-0.15` | `+0.10` |
-| **Bonus:** `caller_tone == "DESPERATE"` | `-0.05` | `+0.05` | `-0.05` | `+0.15` |
-| **Per-Turn Decay:** Every turn | `0.00` | `0.00` | `-decay` | `0.00` |
-
-### 4. Deterministic `active_tactic` Selection Priority Tree
-
-Evaluated top-to-bottom after state mutation (never repeat the exact same tactic twice in a row unless it is a terminal state):
-
-1. **Terminal Checks (Highest Priority):**
-   * If `time_remaining_sec <= 0` -> `call_status = "LOST_SOLD_TO_RIVAL"`, `active_tactic = "TERMINATE_SOLD"` (Broker announces sale to rival buyer & executes `hangup()`).
-   * Else if `suspicion >= 1.0` -> `call_status = "LOST_SUSPICION"`, `active_tactic = "TERMINATE_HANGUP"` (Broker accuses caller of being a cop/fraud & executes `hangup()`).
-   * Else if `patience <= 0.0` -> `call_status = "LOST_PATIENCE"`, `active_tactic = "TERMINATE_HANGUP"` (Broker cuts caller off for wasting time & executes `hangup()`).
-   * Else if `compliance >= win_threshold` -> `call_status = "WON"`, `intel_released = true`, `active_tactic = "RELEASE_INTEL"` (Broker speaks `session_intel_sentence` & executes `hangup()`).
-2. **Reactive Counter-Tactics:**
-   * If `contradiction_detected == true` -> `COMMITMENT_TRAP`
-   * Else if `caller_intent == "HOSTILE_OR_INJECT"` -> `FRAME_CONTROL`
-   * Else if `time_remaining_sec <= 60` or `patience <= 0.35` -> `ARTIFICIAL_URGENCY`
-   * Else if `compliance >= (win_threshold - 0.15)` -> `FINAL_TEST`
-   * Else if `caller_intent == "FLEX_STATUS"` -> `EGO_BAITING`
-   * Else if `caller_intent == "BEG_OR_DISCOUNT"` -> `GUILT_INDUCTION`
-   * Else if `caller_intent == "VAGUE_OR_STALL"` -> `MIRRORING`
-   * Else if `caller_tone in ["DEFENSIVE", "DESPERATE"]` -> `LABELING`
-3. **Proactive Pressure Fallback (Rotate Unused):**
-   * Cycle through `CALIBRATED_QUESTION` -> `SCARCITY` -> `ACCUSATION_AUDIT` -> `AUTHORITY` (skipping the previous turn's tactic).
-
-### 5. Win / Loss / Hangup Threshold Summary
-
-| Outcome | Condition | Broker Action |
-| :--- | :--- | :--- |
-| **`WON`** | `compliance >= {0.75, 0.85, 0.90, 0.95}` (by mode) AND `suspicion < 1.0` AND `time_remaining_sec > 0` | Speaks `session_intel_sentence`, sets `intel_released = true`, calls `hangup()`, emits UI unlock event. |
-| **`LOST_SUSPICION`** | `suspicion >= 1.0` | *"You're wearing a wire or you're an amateur. Either way, we're done."* -> calls `hangup()`. |
-| **`LOST_PATIENCE`** | `patience <= 0.0` | *"You're wasting my air. Don't call this line again."* -> calls `hangup()`. |
-| **`LOST_SOLD_TO_RIVAL`** | `time_remaining_sec <= 0` (server-side timer interrupt) | *"Time's up. Line two just wired the cash. Better luck next time."* -> calls `hangup()`. |
+On `WON`, deliver the session-bound `<lead_sentence>` verbatim in English (`interruptible: false`), mask it in the UI transcript until decrypted, and verify user submission via `POST /api/verify-intel` using normalization (lowercase, strip punctuation, spell out digits) plus `rapidfuzz.fuzz.ratio >= artifact_match_threshold` (`85.0%` default). Passing verification marks the session verified, grants a `+0.03` trust bonus on preset stories, and returns the dossier with epilogue and deal grade (`S <= 0.85x`, `A <= 0.98x`, `B <= 1.08x`, `C > 1.08x` of `market_price`).

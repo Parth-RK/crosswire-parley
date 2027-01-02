@@ -6,6 +6,7 @@
 crosswire-parley/
 ├── LICENSE                               # MIT License
 ├── README.md                             # Overview, quick verification, local & Docker runbook
+├── start.ps1                             # Windows bootstrap & dual-server launcher
 ├── Dockerfile                            # Multi-stage: Node 20 (Vite build) -> Python 3.11-slim (FastAPI)
 ├── docker-compose.yml                    # Compose stack with persistent /data SQLite volume
 ├── .dockerignore                         # Keeps Docker build context small and secret-free
@@ -13,31 +14,32 @@ crosswire-parley/
 ├── .gitignore                            # Ignores .env, *.db*, __pycache__, .venv, node_modules, dist
 │
 ├── chapters/                             # Declarative NPC chapters (drop-in JSON)
-│   ├── README.md                         # Quick guide for authoring Chapter 2+
+│   ├── README.md                         # Quick checklist for authoring Chapter 2+
 │   └── the_broker.json                   # Chapter 1: The Broker (v1.5, 2 preset stories, 4 tiers, 15 tactics)
 │
 ├── docs/
 │   ├── README.md                         # Documentation hub
-│   ├── architecture/                     # Living architecture & runtime docs
+│   ├── architecture/                     # Architecture & runtime docs
 │   │   ├── README.md
-│   │   ├── overview.md                   # Clean Architecture boundaries, dual-path pipeline, StoryPack
-│   │   ├── repo_map.md                   # This file
-│   │   └── runtime_and_data.md           # Endpoints, turn/escrow lifecycle, SQLite v5 schema
-│   ├── how-to/                           # Living guides
+│   │   ├── overview.md                   # Hexagonal boundaries, dual-path pipeline, StoryPack
+│   │   ├── repo_map.md                   # Directory tree and responsibility reference
+│   │   ├── runtime_and_data.md           # Endpoints, turn/escrow lifecycle, SQLite v5 schema
+│   │   ├── design-svg.py                 # Matplotlib script generating crosswire-parley-architecture.png
+│   │   └── crosswire-parley-architecture.png
+│   ├── how-to/                           # Task-oriented guides
 │   │   ├── README.md
-│   │   ├── configuration.md              # Local (Ollama) vs cloud config matrix
+│   │   ├── configuration.md              # Local (Ollama) vs. cloud config matrix
 │   │   ├── playing_and_strategy.md       # Moves, Deal Desk, relationship stages, escrow, decrypt payoff
 │   │   ├── local_development.md          # Setup, Tier-1 tests, mypy/ruff, vitest, CLI harness
 │   │   ├── authoring_chapters.md         # ChapterProfile & StoryPack v1.5 schema reference
 │   │   └── deployment_and_twilio.md      # Docker, single-worker WAL, Twilio webhooks, FinOps triggers
-│   └── specs/                            # Frozen v1.0 design specs (historical baseline)
+│   └── specs/                            # Method and contract specs (chapter-agnostic)
 │       ├── 00_chapter_addendum.md
 │       ├── 01_twilio_economics.md
 │       ├── 02_psych_mechanics.md
 │       ├── 03_voice_and_relay_spec.md
 │       ├── 04_sdd_architecture.md
-│       ├── 05_test_and_hardening.md
-│       └── 06_submission_and_demo.md
+│       └── 05_test_and_hardening.md
 │
 ├── backend/
 │   ├── pyproject.toml                    # Dependencies, pytest, ruff, mypy config
@@ -47,7 +49,7 @@ crosswire-parley/
 │   │   ├── main.py                       # FastAPI entrypoint + lifespan + SPA static mount
 │   │   ├── bootstrap/
 │   │   │   ├── config.py                 # Pydantic Settings (.env -> server/LLM/Twilio/FinOps config)
-│   │   │   └── container.py              # AppContainer.create(): single Composition Root
+│   │   │   └── container.py              # AppContainer.create(): single composition root
 │   │   ├── domain/                       # Pure core (zero framework / IO / vendor imports)
 │   │   │   ├── models/
 │   │   │   │   ├── chapter.py            # ChapterProfile, StoryPack, StoryBrief, StoryEconomics, IntelLead
@@ -61,14 +63,14 @@ crosswire-parley/
 │   │   │       ├── story_validator.py    # Pure validator for generated StoryPacks & stakes_tier clamp
 │   │   │       ├── sanitizer.py          # StreamingSanitizer, 28-word cap, contraction banned-phrase check
 │   │   │       └── verifier.py           # normalize_intel, rapidfuzz (>=85%), pick_lead, build_dossier
-│   │   ├── application/                  # Use cases & ports (Protocol-only)
+│   │   ├── application/                  # Use cases & ports (Protocol-only, zero vendor imports)
 │   │   │   ├── ports/
 │   │   │   │   ├── llm.py                # LLMGateway & StoryGenerator Protocols
 │   │   │   │   ├── repositories.py       # FinOps, Memory, Relationship, Session, Flag, CustomStory, Deal repos
 │   │   │   │   ├── chapters.py           # ChapterCatalog Protocol + ChapterNotFoundError
 │   │   │   │   └── transport.py          # RelaySink, UIEventBus Protocols
 │   │   │   ├── prompts/
-│   │   │   │   ├── fast_prompt.py        # <450-word Fast Path prompt (DEAL + RELATIONSHIP + private read)
+│   │   │   │   ├── fast_prompt.py        # <650-token Fast Path prompt (DEAL + RELATIONSHIP + private read)
 │   │   │   │   ├── eval_prompt.py        # Slow analyst JSON prompt (moves, facts/terms, offers, identity)
 │   │   │   │   └── story_gen_prompt.py   # Custom StoryPack JSON prompt (stakes_tier enum only)
 │   │   │   └── services/
@@ -85,7 +87,7 @@ crosswire-parley/
 │   │   │   ├── llm/
 │   │   │   │   └── litellm_gateway.py    # LiteLLMGateway (stream_reply, evaluate_turn, generate_story)
 │   │   │   ├── persistence/sqlite/
-│   │   │   │   ├── database.py           # aiosqlite WAL wrapper & v1->v5 migration runner
+│   │   │   │   ├── database.py           # aiosqlite WAL wrapper & v1–v3 -> v5 additive migration runner
 │   │   │   │   ├── schema.sql            # 7 tables incl. caller_relationships, custom_stories, deal_settlements
 │   │   │   │   └── repositories.py       # SQLite implementations of all repository ports
 │   │   │   ├── twilio/
@@ -116,10 +118,10 @@ crosswire-parley/
 │   │       └── cli/
 │   │           ├── harness.py            # Interactive CLI simulator + TerminalRelaySink
 │   │           └── adversarial.py        # 8 automated red-team caller scenarios (A–H) + OfflineLLMGateway
-│   └── tests/                            # Offline Tier-1 suite
+│   └── tests/                            # Offline Tier-1 suite (14 test files)
 │       ├── conftest.py
 │       ├── unit/domain/
-│       │   ├── test_psych_engine.py      # AST layer purity + math, memory, tactics, terminals
+│       │   ├── test_psych_engine.py      # AST purity (domain/ + application/) + math, memory, tactics, terminals
 │       │   ├── test_economics.py         # VOI tables, FX parsing, bluff lock, two-pillar gate, prompt budget
 │       │   ├── test_identity.py          # Name sanitizer, trust deltas, offsets, recency, prompt throttle
 │       │   ├── test_story_validator.py   # Prompt-seed & generated StoryPack safety checks
@@ -131,7 +133,7 @@ crosswire-parley/
 │       │   ├── test_timers.py
 │       │   └── test_finops_guard.py
 │       └── integration/
-│           ├── test_sqlite_repos.py      # WAL, UTC reset, scoping, atomic bonus, v3->v5 migration
+│           ├── test_sqlite_repos.py      # WAL, UTC reset, scoping, atomic bonus, v3->v4 migration
 │           ├── test_http_routes.py       # All HTTP routes, sig gates, custom story & memory isolation
 │           ├── test_deal_escrow.py       # Escrow auth, budget cap, shortfall PIN mask, idempotency
 │           └── test_relay_ws.py          # Relay WS roundtrip, UI token 1008 rejection, UIHub push
@@ -139,9 +141,16 @@ crosswire-parley/
 └── frontend/                             # React 18 + Vite 5 + TypeScript + Tailwind 3 SPA
     ├── index.html                        # Loads JetBrains Mono & Bebas Neue
     ├── package.json                      # typecheck, test (vitest), build
-    ├── vite.config.ts                    # Dev proxy -> :8000
+    ├── package-lock.json
+    ├── postcss.config.js
+    ├── tailwind.config.js
+    ├── tsconfig.json
+    ├── vite.config.ts                    # Dev proxy -> :8000 (BROKER_BACKEND_URL override)
+    ├── vitest.config.ts                  # jsdom test config (7 test files, 27 tests)
+    ├── public/
+    │   └── favicon.svg
     └── src/
-        ├── App.tsx                       # Split-screen layout, story tabs, live wiretap log, escrow wiring
+        ├── App.tsx                       # Split-screen layout, story tabs, live transcript, escrow wiring
         ├── index.css
         ├── main.tsx
         ├── vite-env.d.ts
@@ -150,8 +159,8 @@ crosswire-parley/
         ├── test/setup.ts                 # Vitest DOM setup
         ├── hooks/
         │   ├── useChapters.ts            # Loads /api/chapters (explicit error/retry banner)
-        │   ├── useHealth.ts              # Polls /health for live security/FinOps badges
-        │   ├── useCallerId.ts            # Persistent localStorage ID + rotation
+        │   ├── useHealth.ts              # Polls /health every 30s for live security/FinOps badges
+        │   ├── useCallerId.ts            # Persistent localStorage ID + identity rotation
         │   ├── useTwilioVoice.ts         # @twilio/voice-sdk lifecycle + story_id forwarding
         │   ├── useBrokerSocket.ts        # Standby-safe authenticated WS /ws/ui/{caller_id}
         │   └── useBrokerSocket.test.ts
@@ -164,7 +173,7 @@ crosswire-parley/
             │   ├── CallControls.tsx      # Dial, hangup, mute, toggleable 0–9/*/# DTMF keypad
             │   ├── AuctionTimer.tsx      # Accessible SVG countdown + live warnings
             │   ├── AuctionTimer.test.tsx
-            │   ├── IdentityMemoryPanel.tsx # Trust bar, burner rotation toast & confirmation
+            │   ├── IdentityMemoryPanel.tsx # Trust bar, identity rotation toast & confirmation
             │   └── IdentityMemoryPanel.test.tsx
             ├── telemetry/
             │   ├── PsychMeters.tsx       # Progressbar ARIA + pre-call starting stats

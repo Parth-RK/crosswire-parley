@@ -35,7 +35,7 @@ def arrow(x1, y1, x2, y2, color="#58ffa1", lw=1.8, style="-|>", ls="-", rad=0.0,
 
 # Header
 box(30, 18, 1540, 68, fc="#0b1216", ec="#24343c", lw=1.5)
-txt(54, 42, "CROSSWIRE PARLEY — SYSTEM ARCHITECTURE", size=17, color="#58ffa1", weight="bold", family="DejaVu Sans Mono")
+txt(54, 42, "CROSSWIRE PARLEY: SYSTEM ARCHITECTURE", size=17, color="#58ffa1", weight="bold", family="DejaVu Sans Mono")
 txt(54, 67, "Clean Architecture (Hexagonal) · Twilio ConversationRelay + Voice JS SDK · Bounded Perceive-then-Speak Dual-LLM · VOI Deal Desk · SQLite WAL", size=9.5, color="#9ab7ab")
 box(1340, 34, 210, 34, fc="#10241a", ec="#58ffa1", lw=1.1, r=5)
 txt(1445, 51, "SINGLE DOCKER CONTAINER", size=9, color="#58ffa1", weight="bold", ha="center", family="DejaVu Sans Mono")
@@ -51,7 +51,7 @@ for i, line in enumerate([
     "• Live PsychMeters & AuctionTimer",
     "• VOI Deal Desk & Escrow Staging",
     "• Story Selector & Custom Plots",
-    "• Identity Memory & Burner ID",
+    "• Identity Memory & Rotation",
     "• CRT Decrypt Terminal & Dossier",
     "• DTMF 0–9 / * / # Keypad",
     "• Served statically by FastAPI (/)"
@@ -104,7 +104,7 @@ box(392, 190, 220, 188, fc="#111d24", ec="#60a5fa", lw=1.2, r=6)
 txt(502, 208, "HTTP Controllers", size=9.6, color="#ffffff", weight="bold", ha="center")
 for i, line in enumerate([
     "• GET /token (VoiceGrant + ui_token)",
-    "• POST /twiml (Signed TwiML XML)",
+    "• POST /twiml, /voice (Signed TwiML)",
     "• POST /api/deal/stage-escrow",
     "• POST /api/verify-intel & status",
     "• GET /api/chapters & /health",
@@ -149,7 +149,7 @@ for i, line in enumerate([
     "1. Launch Slow Evaluator (JSON)",
     "2. Wait <= 550ms (1200ms terminal)",
     "3. Apply domain state under Lock",
-    "4. Stream Fast reply (<450w prompt)",
+    "4. Stream Fast reply (<650 tok)",
     "• Stale-turn guard on late eval",
     "• SessionRegistry (max 3 calls)",
     "• LatencyTelemetry (TTFB stats)"
@@ -209,7 +209,7 @@ txt(954, 579, "• Callback recency buckets", size=7.9, color="#c2d6ce")
 
 box(944, 608, 246, 88, fc="#111d24", ec="#9ab7ab", lw=1.2, r=6)
 txt(1067, 626, "Sanitizer & Fuzzy Verifier", size=9.6, color="#ffffff", weight="bold", ha="center")
-txt(954, 647, "• StreamingSanitizer (28w cap)", size=7.9, color="#c2d6ce")
+txt(954, 647, "• StreamingSanitizer (28w hard cap)", size=7.9, color="#c2d6ce")
 txt(954, 665, "• Contraction-aware banned phrases", size=7.9, color="#c2d6ce")
 txt(954, 683, "• rapidfuzz >= 85% + digit-to-words", size=7.9, color="#c2d6ce")
 
@@ -249,7 +249,7 @@ txt(1425, 195, "Fast Path (Streaming)", size=9.8, color="#ffffff", weight="bold"
 txt(1425, 214, "FAST_MODEL (<800ms TTFB)", size=8.4, color="#58ffa1", weight="bold", ha="center", family="DejaVu Sans Mono")
 for i, line in enumerate([
     "• Streaming spoken dialogue",
-    "• <25 words / turn cadence",
+    "• <25w target (28w hard cap)",
     "• Matches caller language",
     "• Voice actor only (no state)"
 ]):
@@ -294,7 +294,7 @@ for i, (col, label) in enumerate(legend_items):
 txt(1298, 864, "Security Invariants:", size=8.5, color="#9ab7ab", weight="bold")
 txt(1298, 884, "• X-Twilio-Signature (HTTP + WS)", size=8, color="#c2d6ce")
 txt(1298, 902, "• HMAC ui_token + Idempotency-Key", size=8, color="#c2d6ce")
-txt(1298, 920, "• Zero-vendor AST check on domain/", size=8, color="#58ffa1")
+txt(1298, 920, "• AST check: domain/ & application/", size=8, color="#58ffa1")
 
 # ARROWS (routed cleanly without crossing any text!)
 arrow(288, 224, 390, 224, color="#60a5fa", lw=2.0)

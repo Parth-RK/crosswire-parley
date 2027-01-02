@@ -1,4 +1,4 @@
-"""Milestone 1 interactive local CLI simulator ($0 Twilio spend).
+"""Interactive local CLI simulator ($0 Twilio spend).
 
 Reuses the exact same TurnOrchestrator and AppContainer as the live WebSocket
 server, swapping only WebSocketRelaySink for TerminalRelaySink.

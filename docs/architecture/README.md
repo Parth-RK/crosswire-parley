@@ -1,7 +1,7 @@
 # Architecture Documentation
 
-Technical documentation for the Clean Architecture (Hexagonal / Ports & Adapters) design in `crosswire-parley`.
+Technical documentation for the hexagonal (ports and adapters) architecture in `crosswire-parley`.
 
-- **[Architecture Overview](overview.md)** — Inward-only dependency boundaries, Composition Root (`AppContainer`), bounded perceive-then-speak pipeline, Chapter vs. Story separation, and Companion SPA layout.
-- **[Repository Map & Directory Structure](repo_map.md)** — Annotated directory tree and single-source-of-truth responsibility table.
-- **[Runtime Flows & Data Model](runtime_and_data.md)** — HTTP/WS contracts, escrow settlement and two-pillar win gate, barge-in recovery, timers, and SQLite WAL v5 schema (7 tables).
+- [Architecture Overview](overview.md): inward-only dependency boundaries, composition root (`AppContainer`), bounded perceive-then-speak pipeline, chapter vs. story separation, and companion SPA layout.
+- [Repository Map & Directory Structure](repo_map.md): directory tree and single-source-of-truth responsibility table.
+- [Runtime Flows & Data Model](runtime_and_data.md): HTTP/WS contracts, escrow settlement and two-pillar win gate, barge-in recovery, timers, and SQLite WAL v5 schema (7 tables).

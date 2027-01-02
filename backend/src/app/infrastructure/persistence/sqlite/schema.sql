@@ -1,4 +1,4 @@
--- Voice NPC Engine — SQLite DDL (WAL + busy_timeout applied in database.py)
+-- Crosswire Parley: SQLite DDL (WAL + busy_timeout applied in database.py)
 
 -- 1. Cross-chapter per-caller daily FinOps cap (UTC date window)
 CREATE TABLE IF NOT EXISTS caller_finops (
